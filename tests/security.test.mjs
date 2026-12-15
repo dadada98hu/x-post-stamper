@@ -53,6 +53,10 @@ test("all target manifests follow minimal permission principles (no cookies or n
     const manifestPath = path.join(ROOT, "src", "manifests", `${target}.json`);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     assert.equal(manifest.manifest_version, 3);
+    assert.ok(
+      manifest.description.length <= 132,
+      `${target} manifest description (${manifest.description.length} chars) exceeds Chrome Web Store 132-char limit`
+    );
     assert.ok(!manifest.permissions.includes("cookies"), `${target} must not request cookies`);
     assert.ok(
       !manifest.permissions.includes("nativeMessaging"),
@@ -60,6 +64,10 @@ test("all target manifests follow minimal permission principles (no cookies or n
     );
     if (target === "safari") {
       assert.equal(manifest.background.type, undefined, "Safari manifest must not set background.type=module");
+    }
+    if (target === "firefox") {
+      assert.equal(manifest.browser_specific_settings?.gecko?.id, "x-post-stamper@dadada98hu.github.io");
+      assert.deepEqual(manifest.browser_specific_settings?.gecko?.data_collection_permissions?.required, ["none"]);
     }
   }
 });

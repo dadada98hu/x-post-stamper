@@ -3,11 +3,14 @@
   "name": "X Post Stamper — AI Slop & Scam Filter",
   "short_name": "XPostStamper",
   "version": "4.0.0",
-  "description": "Real-time AI slop, clout-chasing, engagement-bait & scam filter for X (Twitter) powered by 0-output-token Gemini Decisions API, OpenAI, or local Ollama.",
+  "description": "Real-time AI slop, clout-chasing & scam filter for X (Twitter) using 0-output-token Gemini Decisions, OpenAI, or Ollama.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "x-post-stamper@oss.local",
-      "strict_min_version": "121.0"
+      "id": "x-post-stamper@dadada98hu.github.io",
+      "strict_min_version": "121.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   },
   "permissions": [
