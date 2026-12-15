@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>X Post Stamper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="panel">
+    <header class="header">
+      <div class="brand">
+        <div class="seal-mark">印</div>
+        <div>
+          <h1 class="title" id="appName">X Post Stamper</h1>
+          <p class="subtitle" id="engineStatus">Gemini Decisions · v4.0</p>
+        </div>
+      </div>
+      <span class="status-pill" id="statusPill">Local Rules</span>
+    </header>
+
+    <div class="setup-banner" id="setupBanner" hidden>
+      <span id="setupBannerText">No API key configured yet.</span>
+      <button type="button" class="setup-cta" id="setupBannerBtn">Configure -></button>
+    </div>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-val" id="todayFlagged">0</div>
+        <div class="stat-lbl" id="lblTodayFlagged">Filtered Today</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="totalScanned">0</div>
+        <div class="stat-lbl" id="lblTotalScanned">Total Scored</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="totalTokens">0</div>
+        <div class="stat-lbl" id="lblTotalTokens">Input Tokens</div>
+      </div>
+    </section>
+
+    <section class="breakdown">
+      <div class="chip chip--marketing">
+        <span id="lblChipMarketing">Slop</span>
+        <strong id="marketingCount">0</strong>
+      </div>
+      <div class="chip chip--scam">
+        <span id="lblChipScam">Scam</span>
+        <strong id="scamCount">0</strong>
+      </div>
+      <div class="chip chip--skip">
+        <span id="lblChipSkip">Filler</span>
+        <strong id="skipCount">0</strong>
+      </div>
+      <div class="chip chip--worth">
+        <span id="lblChipWorth">Signal</span>
+        <strong id="worthCount">0</strong>
+      </div>
+      <div class="chip chip--adult">
+        <span id="lblChipAdult">18+</span>
+        <strong id="adultCount">0</strong>
+      </div>
+    </section>
+
+    <section class="controls">
+      <label class="toggle-row">
+        <div>
+          <div class="toggle-title" id="lblToggleEnabled">Enable X Post Stamper</div>
+          <div class="toggle-desc" id="descToggleEnabled">Auto-stamp posts on X</div>
+        </div>
+        <input type="checkbox" id="toggleEnabled" />
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <div class="toggle-title" id="lblToggleDim">Auto-dim low-value &amp; slop posts</div>
+          <div class="toggle-desc" id="descToggleDim">Fade noise to 36% opacity</div>
+        </div>
+        <input type="checkbox" id="toggleDimNegative" />
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <div class="toggle-title" id="lblTogglePositive">Show Worth Reading stamps</div>
+          <div class="toggle-desc" id="descTogglePositive">Use minimal badge when off</div>
+        </div>
+        <input type="checkbox" id="toggleShowPositive" />
+      </label>
+    </section>
+
+    <button type="button" class="btn btn--settings" id="openOptionsBtn">Settings &amp; API Key</button>
+
+    <footer class="actions">
+      <button type="button" class="btn btn--primary" id="rescanBtn">Rescan Page</button>
+      <button type="button" class="btn btn--ghost" id="clearCacheBtn">Clear Cache</button>
+    </footer>
+
+    <div class="footer-row">
+      <div class="footer-note" id="footerNote">0 cached</div>
+      <button type="button" class="btn-link" id="clearOverridesBtn" disabled>Reset Overrides</button>
+    </div>
+  </main>
+
+  <script src="../shared/i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

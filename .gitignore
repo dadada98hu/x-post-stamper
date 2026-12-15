@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.zip
+*.crx
+*.xpi
+.DS_Store
+*.local.js
+.env
+.env.*
+DerivedData/
+build/
+coverage/

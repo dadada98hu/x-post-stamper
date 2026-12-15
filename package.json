@@ -1,0 +1,37 @@
+{
+  "name": "x-post-stamper",
+  "version": "4.0.0",
+  "description": "Real-time AI slop, clout-chasing, engagement-bait & scam filter for X (Twitter) powered by 0-output-token Gemini Decisions API, OpenAI-compatible APIs, or local Ollama.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dadada98hu/x-post-stamper.git"
+  },
+  "homepage": "https://github.com/dadada98hu/x-post-stamper#readme",
+  "bugs": {
+    "url": "https://github.com/dadada98hu/x-post-stamper/issues"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:zip": "node scripts/build.mjs --zip",
+    "test": "node --test tests/*.test.mjs",
+    "verify": "npm run build && npm test"
+  },
+  "keywords": [
+    "x",
+    "twitter",
+    "chrome-extension",
+    "firefox-extension",
+    "safari-web-extension",
+    "gemini",
+    "gemini-decisions-api",
+    "openai",
+    "ollama",
+    "anti-slop",
+    "ai-filter",
+    "browser-extension"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

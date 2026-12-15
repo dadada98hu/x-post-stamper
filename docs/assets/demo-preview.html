@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en" data-xstamp-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1280, initial-scale=1.0" />
+  <title>X Post Stamper v4.0 — Visual Preview</title>
+  <link rel="stylesheet" href="../../src/content/content.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 1280px;
+      height: 696px;
+      overflow: hidden;
+      background: radial-gradient(circle at 12% 10%, rgba(217, 56, 30, 0.22), transparent 36%),
+                  radial-gradient(circle at 86% 85%, rgba(56, 189, 248, 0.16), transparent 40%),
+                  #050914;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 32px;
+    }
+    .stage {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: 1fr 376px;
+      gap: 26px;
+      align-items: start;
+    }
+    .feed-window {
+      background: #000000;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.58);
+      height: 646px;
+      display: flex;
+      flex-direction: column;
+    }
+    .win-bar {
+      height: 40px;
+      padding: 0 16px;
+      background: #0f172a;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .dots { display: flex; gap: 7px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; }
+    .dot--r { background: #ef4444; }
+    .dot--y { background: #f59e0b; }
+    .dot--g { background: #22c55e; }
+    .url-pill {
+      background: #1e293b;
+      color: #cbd5e1;
+      padding: 4px 14px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .feed-list {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    article.tweet {
+      position: relative;
+      padding: 15px 18px 14px;
+      border-bottom: 1px solid #22262b;
+      display: flex;
+      gap: 12px;
+    }
+    .avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      color: #ffffff;
+    }
+    .tweet-body { flex: 1; min-width: 0; }
+    .tweet-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+      margin-bottom: 5px;
+    }
+    .tweet-name { font-weight: 800; color: #f8fafc; }
+    .tweet-handle { color: #71767b; font-size: 13px; }
+    .gold-check {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 15px;
+      height: 15px;
+      border-radius: 4px;
+      background: #eab308;
+      color: #000000;
+      font-size: 10px;
+      font-weight: 900;
+    }
+    .tweet-text {
+      font-size: 14px;
+      line-height: 1.45;
+      color: #e7e9ea;
+      max-width: 525px;
+    }
+    .tweet-metrics {
+      display: flex;
+      gap: 28px;
+      margin-top: 9px;
+      font-size: 12px;
+      color: #71767b;
+    }
+    .quote-box {
+      margin-top: 9px;
+      border: 1px solid #2f3336;
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: #080c12;
+      max-width: 620px;
+    }
+    .quote-head { font-size: 12.5px; margin-bottom: 4px; color: #e7e9ea; display: flex; align-items: center; gap: 5px; }
+    .quote-text { font-size: 13px; color: #cbd5e1; line-height: 1.4; }
+    .right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .brand-hero {
+      padding: 4px 2px 2px;
+    }
+    .brand-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #4ade80;
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.34);
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    .brand-title {
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+    .brand-desc {
+      font-size: 12.5px;
+      color: #94a3b8;
+      margin-top: 4px;
+      line-height: 1.45;
+    }
+    /* Inline static mockup of Score Inspector */
+    .inspector-demo {
+      position: static !important;
+      width: 100% !important;
+    }
+    /* Inline static mockup of Popup */
+    .popup-shell {
+      background: #0b1120;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.5);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .popup-head { display: flex; align-items: center; justify-content: space-between; }
+    .popup-brand { display: flex; align-items: center; gap: 9px; }
+    .popup-seal {
+      width: 30px; height: 30px; border-radius: 7px; background: #d9381e;
+      border: 2px solid rgba(255, 245, 240, 0.9); display: flex; align-items: center;
+      justify-content: center; font-weight: 900; font-size: 15px; transform: rotate(-4deg);
+    }
+    .popup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .popup-card {
+      background: #131c31; border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 9px; padding: 8px 6px; text-align: center;
+    }
+    .popup-val { font-size: 16px; font-weight: 800; color: #fff; }
+    .popup-lbl { font-size: 10px; color: #94a3b8; margin-top: 2px; }
+    .popup-chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+    .pchip {
+      background: #131c31; border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 7px; padding: 5px 3px; text-align: center; font-size: 10px; color: #94a3b8;
+    }
+    .pchip strong { display: block; font-size: 12.5px; margin-top: 1px; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <section class="feed-window">
+      <div class="win-bar">
+        <div class="dots"><span class="dot dot--r"></span><span class="dot dot--y"></span><span class="dot dot--g"></span></div>
+        <div class="url-pill">x.com/home · X Post Stamper v4.0 Active</div>
+        <div>Chrome · Firefox · Safari</div>
+      </div>
+
+      <div class="feed-list">
+        <!-- Tweet 1: Worth Reading -->
+        <article class="tweet xstamp-host" data-testid="tweet">
+          <div class="avatar" style="background: linear-gradient(135deg,#0284c7,#22c55e);">S</div>
+          <div class="tweet-body">
+            <div class="tweet-head">
+              <span class="tweet-name">Systems Builder</span>
+              <span class="tweet-handle">@sys_bench · 18m</span>
+            </div>
+            <div class="tweet-text" data-testid="tweetText">
+              Benchmarked SQLite WAL vs DuckDB on an 8GB M2 MacBook Air across 10M rows. Key finding: mmap_size=256MB cuts p99 read latency by 61%. Full Rust repro + flamegraphs in repo 👇
+            </div>
+            <div class="tweet-metrics"><span>💬 42</span><span>🔁 189</span><span>❤️ 1.4K</span><span>🔖 612 (44%)</span></div>
+          </div>
+          <div class="xstamp-wrapper" style="right: 16px; top: 12px;">
+            <div class="xstamp-badge xstamp-badge--worth">
+              <span class="xstamp-icon">✓</span>
+              <div class="xstamp-text-group">
+                <span class="xstamp-title">Worth Reading</span>
+                <span class="xstamp-sub">Signal 94% · 2.8/3</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Tweet 2: Marketing Slop (Dimmed) -->
+        <article class="tweet xstamp-host xstamp-dimmed" data-testid="tweet">
+          <div class="avatar" style="background: linear-gradient(135deg,#ef4444,#f97316);">A</div>
+          <div class="tweet-body">
+            <div class="tweet-head">
+              <span class="tweet-name">AI Growth Guru 🚀</span>
+              <span class="tweet-handle">@ai_prompt_guru · 1h</span>
+            </div>
+            <div class="tweet-text" data-testid="tweetText">
+              RIP video editors! 🚨 Google Gemini can edit Hollywood movies in 10 seconds. Here are 10 INSANE prompts nobody talks about. Follow + comment "AI" and I'll DM you the Notion doc! 🧵👇
+            </div>
+            <div class="tweet-metrics"><span>💬 924</span><span>🔁 310</span><span>❤️ 810</span><span>🔖 95</span></div>
+          </div>
+          <div class="xstamp-wrapper" style="right: 16px; top: 12px;">
+            <div class="xstamp-badge xstamp-badge--marketing">
+              <span class="xstamp-icon">!</span>
+              <div class="xstamp-text-group">
+                <span class="xstamp-title">Marketing Slop</span>
+                <span class="xstamp-sub">Slop 96% · 0.2/3</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Tweet 3: Second-hand Clout Chasing Quote Tweet (Outer dimmed, Inner Source crisp!) -->
+        <article class="tweet xstamp-host xstamp-dimmed" data-testid="tweet">
+          <div class="avatar" style="background: linear-gradient(135deg,#64748b,#475569);">H</div>
+          <div class="tweet-body">
+            <div class="tweet-head">
+              <span class="tweet-name">HotTake Daily</span>
+              <span class="tweet-handle">@hype_wrapper · 2h</span>
+            </div>
+            <div class="tweet-text" data-testid="tweetText">
+              It's officially OVER for 99% of developers. Thoughts? 💀
+            </div>
+            <div class="quote-box xstamp-quote-source" role="link" tabindex="0">
+              <div class="quote-head">
+                <span class="tweet-name">OpenAI Developers</span>
+                <span class="gold-check">✓</span>
+                <span class="tweet-handle">@OpenAIDevs · 3h</span>
+              </div>
+              <div class="quote-text" data-testid="tweetText">
+                Expanding Codex for Open Source: eligible maintainers can now apply for 6 months of ChatGPT Pro with Codex, API credits, and security workflows.
+              </div>
+            </div>
+            <div class="tweet-metrics"><span>💬 112</span><span>🔁 19</span><span>❤️ 140</span><span>🔖 11</span></div>
+          </div>
+          <div class="xstamp-wrapper" style="right: 16px; top: 12px;">
+            <button type="button" class="xstamp-source-pill">Original @OpenAIDevs ↗</button>
+            <div class="xstamp-badge xstamp-badge--skip">
+              <span class="xstamp-icon">—</span>
+              <div class="xstamp-text-group">
+                <span class="xstamp-title">Low-Value Filler</span>
+                <span class="xstamp-sub">2nd-hand hype · See @OpenAIDevs</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Tweet 4: Deceptive Crypto Scam -->
+        <article class="tweet xstamp-host xstamp-dimmed" data-testid="tweet">
+          <div class="avatar" style="background: linear-gradient(135deg,#991b1b,#7f1d1d);">C</div>
+          <div class="tweet-body">
+            <div class="tweet-head">
+              <span class="tweet-name">Airdrop Claim Alert</span>
+              <span class="tweet-handle">@claim_vault99 · 5m</span>
+            </div>
+            <div class="tweet-text" data-testid="tweetText">
+              URGENT LEAK: Connect your wallet in the next 15 minutes to claim 5,000 bonus tokens before snapshot closes!
+            </div>
+          </div>
+          <div class="xstamp-wrapper" style="right: 16px; top: 12px;">
+            <div class="xstamp-badge xstamp-badge--scam">
+              <span class="xstamp-icon">✕</span>
+              <div class="xstamp-text-group">
+                <span class="xstamp-title">Misleading / Scam</span>
+                <span class="xstamp-sub">Slop 99% · 0.0/3</span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <aside class="right-col">
+      <div class="brand-hero">
+        <div class="brand-pill">⚡ 0 Output Tokens · BYOK · MIT Open Source</div>
+        <div class="brand-title">X Post Stamper v4.0</div>
+        <div class="brand-desc">Slam calibrated stamps on AI slop, clout-chasing quote tweets &amp; scams while preserving primary sources.</div>
+      </div>
+
+      <!-- Calibrated Verdict Inspector Card -->
+      <div class="xstamp-inspector inspector-demo">
+        <div class="xstamp-inspector-top">
+          <div class="xstamp-inspector-title">✓ Worth Reading — Score Breakdown</div>
+          <span style="font-size:11px;color:#4ade80;font-weight:700;">Calibrated</span>
+        </div>
+        <div class="xstamp-meter-list">
+          <div class="xstamp-meter-row">
+            <div class="xstamp-meter-head"><span>Substance</span><strong>2.84 / 3.0</strong></div>
+            <div class="xstamp-meter-track"><div class="xstamp-meter-fill" style="width:94%;background:#22c55e;"></div></div>
+          </div>
+          <div class="xstamp-meter-row">
+            <div class="xstamp-meter-head"><span>Promo / Bait</span><strong>3%</strong></div>
+            <div class="xstamp-meter-track"><div class="xstamp-meter-fill" style="width:3%;background:#ef4444;"></div></div>
+          </div>
+          <div class="xstamp-meter-row">
+            <div class="xstamp-meter-head"><span>Clout-Chasing</span><strong>4%</strong></div>
+            <div class="xstamp-meter-track"><div class="xstamp-meter-fill" style="width:4%;background:#f59e0b;"></div></div>
+          </div>
+          <div class="xstamp-meter-row">
+            <div class="xstamp-meter-head"><span>Deceptive</span><strong>1%</strong></div>
+            <div class="xstamp-meter-track"><div class="xstamp-meter-fill" style="width:1%;background:#dc2626;"></div></div>
+          </div>
+        </div>
+        <div class="xstamp-inspector-meta">
+          <span>gemini-decision-1 · 310ms</span>
+          <span>420 in / 0 out</span>
+        </div>
+        <div class="xstamp-inspector-actions">
+          <button class="xstamp-inspector-btn">Copy URL</button>
+          <button class="xstamp-inspector-btn xstamp-inspector-btn--primary">Open in AI ↗</button>
+        </div>
+      </div>
+
+      <!-- Compact Popup Preview -->
+      <div class="popup-shell">
+        <div class="popup-head">
+          <div class="popup-brand">
+            <div class="popup-seal">印</div>
+            <div>
+              <div style="font-size:13.5px;font-weight:800;">X Post Stamper</div>
+              <div style="font-size:10.5px;color:#38bdf8;">Gemini Decisions (0 Out) · v4.0</div>
+            </div>
+          </div>
+          <span style="font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(34,197,94,0.16);color:#4ade80;border:1px solid rgba(34,197,94,0.35);">BYOK Ready</span>
+        </div>
+        <div class="popup-grid">
+          <div class="popup-card"><div class="popup-val">47</div><div class="popup-lbl">Filtered Today</div></div>
+          <div class="popup-card"><div class="popup-val">184</div><div class="popup-lbl">Total Scored</div></div>
+          <div class="popup-card"><div class="popup-val">42.6k</div><div class="popup-lbl">Input Tokens</div></div>
+        </div>
+        <div class="popup-chips">
+          <div class="pchip">Slop<strong style="color:#f87171;">21</strong></div>
+          <div class="pchip">Scam<strong style="color:#fca5a5;">6</strong></div>
+          <div class="pchip">Filler<strong style="color:#cbd5e1;">15</strong></div>
+          <div class="pchip">Signal<strong style="color:#4ade80;">64</strong></div>
+          <div class="pchip">18+<strong style="color:#f472b6;">4</strong></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>
