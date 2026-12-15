@@ -128,7 +128,12 @@ test("extractAuthorInfo cleans timestamps and detects gold org badge + quote sou
   assert.equal(quoted.quotedIsOfficial, true);
 });
 
-test("resolveAiTargetUrl cleanly interpolates preset templates", () => {
+test("resolveAiTargetUrl cleanly interpolates preset templates and parseOpaqueLuminance ignores transparent alpha", () => {
   const url = hooks.resolveAiTargetUrl("https://x.com/OpenAI/status/12345");
   assert.equal(url, "https://chatgpt.com/?q=https%3A%2F%2Fx.com%2FOpenAI%2Fstatus%2F12345");
+
+  assert.equal(hooks.parseOpaqueLuminance("rgba(0, 0, 0, 0)"), null);
+  assert.equal(hooks.parseOpaqueLuminance("rgba(0, 0, 0, 0.02)"), null);
+  assert.ok(hooks.parseOpaqueLuminance("rgb(255, 255, 255)") > 200);
+  assert.ok(hooks.parseOpaqueLuminance("rgb(21, 32, 43)") < 50);
 });

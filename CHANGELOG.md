@@ -1,5 +1,26 @@
 # Changelog
 
+## v4.2.0 — Safari Web Extension 0-Warning Upgrade, Security Hardening & Adaptive HIG UI (2026-12-16)
+
+Comprehensive upgrade following a two-track audit against Apple Safari Web Extension Developer Documentation, App Store Review Guidelines, macOS/iOS Human Interface Guidelines, Accessibility, and Apple Style Guide.
+
+### Critical Security & Permission Fixes
+- **Fixed Tab-Hosted Options Page Sender Auth (`service-worker.js`)**: Replaced brittle `!sender?.tab` check with strict `isTrustedExtensionSender(sender)` validating `sender.id` and `runtime.getURL("")` prefix so tab-opened Settings pages reliably read/save keys, test connections, and import overrides across Safari, Chrome, and Firefox while keeping `x.com` content scripts completely isolated.
+- **Closed Unauthorized Cache/Override Reset**: Guarded `CLEAR_CACHE` and `CLEAR_AUTHOR_OVERRIDES` behind `isTrustedExtensionSender` so untrusted page scripts can never wipe user overrides or cache.
+- **Blocked `customActionUrl` XSS & Unsafe Redirects (`decision-rules.js`, `content.js`, `service-worker.js`)**: Added `validateActionUrl()` rejecting `javascript:`, `data:`, `vbscript:`, `file:`, `blob:`, `about:`, browser/extension schemes, and control characters; enforced `isSafeXPostUrl()` (`https://(x|twitter).com/`) before quoted-post fallback navigation.
+- **Transport, Secret Redaction & Input Validation (`providers.js`, `service-worker.js`)**: Enforced `HTTPS` for remote credentialed OpenAI-compatible endpoints (`HTTP` allowed for `localhost`/`127.0.0.1`/`::1` only); added `redactSecrets()` across errors and console logs; stored opaque key hashes instead of raw API keys in rate-limit cooldown state (persisted in `storage.session` when available) with immediate short-circuit on active cooldown; wrapped `AbortError` as readable timeout; hardened prompt-injection boundaries; validated override modes & settings keys; capped imports at 2,000 entries and invalidated matching cache entries; switched batch retries & multi-chunk execution to `Promise.allSettled`; snapshotted storage writes in `enqueuePersist`.
+
+### Safari Web Extension & App Store Compliance
+- **0-Warning Safari Conversion**: Removed unsupported `options_ui.open_in_tab` from `safari.json`, added `optional_host_permissions` (`https://*/*`, `http://*/*`), generated full Retina icon set (`16, 32, 48, 64, 96, 128, 256, 512 px`), removed unnecessary `tabs` permission across all 3 manifests (`permissions: ["storage", "scripting"]`), unified `globalThis.browser || globalThis.chrome` across all scripts, and verified `xcrun safari-web-extension-converter` exits with **0 warnings** across macOS/iOS/iPadOS.
+- **App Store 4.4.2 & iOS Performance Compliance**: Removed `setupIPadHomeScreenExportRemodel()` (which stripped X's `<link rel="manifest">` via an un-debounced `<head>` MutationObserver).
+- **Safari Site-Access & Origin Permission UX**: Added non-intrusive `x.com` site-access detection banner in Popup and explicit host-permission denial feedback in Settings.
+
+### Adaptive Apple HIG UI, Accessibility & Full 8-Language Settings
+- **Full 8-Language Settings Localization**: Wired 100% of `options.html` headings, labels, dropdown options, help texts, checkboxes, buttons, and override mode pills to `i18n.js` with live language switching, dynamic `<html lang>`, dynamic `document.title`, dynamic manifest version in Popup (fixing hardcoded `v4.0`), `Intl.NumberFormat` compact counters, and `⌘S` / `Ctrl+S` save shortcut.
+- **Adaptive Light & Dark Mode + High Contrast / Reduced Motion**: Upgraded `popup.css`, `options.css`, and `content.css` with `:root { color-scheme: light dark; }` Apple Base/Elevated Light & Dark palettes, responsive compact 320px popup layout (zero horizontal overflow on iOS/iPadOS sheets), `env(safe-area-inset-*)`, 44px touch targets under `@media (pointer: coarse)`, `prefers-contrast: more`, `forced-colors: active`, `prefers-reduced-transparency: reduce`, and complete `prefers-reduced-motion: reduce`; fixed transparent `rgba(0,0,0,0)` misdetection in `syncXPageTheme()`.
+- **Keyboard & VoiceOver Accessibility**: Added `aria-labelledby`, `role="menuitemradio"` + `aria-checked`, ArrowUp/ArrowDown/Home/End menu navigation, Tab focus loop, focus restoration on close, scoped `Escape` handling, `aria-live="polite"` status announcements, `:focus-visible` focus rings, `article.xstamp-dimmed:focus-within` clarity restoration, post-mount real-rect positioning, and mobile bottom-sheet Score Inspector (`.xstamp-inspector--sheet`).
+- **Apple Style Guide Polish (All 8 Languages)**: Replaced ASCII `...` and `->` with typographic `…` and `→`, standardized `{latency}\u00A0ms` spacing, replaced non-inclusive blacklist/whitelist wording, unified Traditional Chinese (`貼文`/`原貼文`), and enforced Style Guide checks in `tests/i18n.test.mjs` (23/23 automated tests passing).
+
 ## v4.1.0 — 8-Language Global Localization & Social Preview (2026-12-15)
 
 ### Highlights

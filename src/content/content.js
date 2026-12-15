@@ -2,6 +2,7 @@
   if (globalThis.__xPostStamperLoaded) return;
   globalThis.__xPostStamperLoaded = true;
 
+  const EXT = globalThis.browser || globalThis.chrome;
   const RULES = globalThis.__XSTAMP_DECISION_RULES;
   const I18N = globalThis.__XSTAMP_I18N || { t: (k) => k };
   const BATCH_MAX_SIZE = RULES?.BATCH_MAX_SIZE || 3;
@@ -63,6 +64,25 @@
   let lastScrollTime = 0;
   let activeOverlayEl = null;
   let activeBackdropEl = null;
+  let activeTriggerEl = null;
+  let liveRegionEl = null;
+  let overlaySeq = 0;
+
+  function announceStatus(text) {
+    if (!IS_REAL_DOM || !text) return;
+    if (!liveRegionEl || !liveRegionEl.isConnected) {
+      liveRegionEl = document.createElement("div");
+      liveRegionEl.className = "xstamp-sr-only";
+      liveRegionEl.setAttribute("role", "status");
+      liveRegionEl.setAttribute("aria-live", "polite");
+      liveRegionEl.setAttribute("aria-atomic", "true");
+      (document.body || document.documentElement)?.appendChild(liveRegionEl);
+    }
+    liveRegionEl.textContent = "";
+    setTimeout(() => {
+      if (liveRegionEl) liveRegionEl.textContent = String(text);
+    }, 16);
+  }
 
   function tr(key, params) {
     return I18N.t(key, params, currentSettings.language || "auto");
@@ -83,14 +103,33 @@
     );
   }
 
+  function parseOpaqueLuminance(bgString) {
+    const m = String(bgString || "").match(
+      /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/i
+    );
+    if (!m) return null;
+    const alpha = m[4] !== undefined ? Number(m[4]) : 1;
+    if (!Number.isFinite(alpha) || alpha <= 0.05) return null;
+    return 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+  }
+
   function syncXPageTheme() {
-    if (!IS_REAL_DOM || !document?.body || !document?.documentElement) return;
+    if (!IS_REAL_DOM || !document?.documentElement) return;
     try {
-      const bg = globalThis.getComputedStyle?.(document.body)?.backgroundColor || "";
-      const m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
-      if (m) {
-        const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+      const bodyLum = document.body
+        ? parseOpaqueLuminance(globalThis.getComputedStyle?.(document.body)?.backgroundColor)
+        : null;
+      const htmlLum = parseOpaqueLuminance(
+        globalThis.getComputedStyle?.(document.documentElement)?.backgroundColor
+      );
+      const lum = bodyLum !== null ? bodyLum : htmlLum;
+      if (lum !== null) {
         document.documentElement.dataset.xstampTheme = lum < 128 ? "dark" : "light";
+      } else {
+        const prefersDark = Boolean(
+          globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.matches
+        );
+        document.documentElement.dataset.xstampTheme = prefersDark ? "dark" : "light";
       }
     } catch (_) {}
   }
@@ -971,24 +1010,34 @@
   }
 
   async function sendRuntimeMessage(payload, timeoutMs = EVAL_MSG_TIMEOUT_MS) {
-    const runtime = globalThis.browser?.runtime || globalThis.chrome?.runtime;
+    const runtime = EXT?.runtime;
     const sendFn = runtime?.sendMessage;
     if (typeof sendFn !== "function") throw new Error("runtime.sendMessage unavailable");
-    return await Promise.race([
-      new Promise((resolve, reject) => {
-        try {
-          Promise.resolve(sendFn.call(runtime, payload)).then(resolve, reject);
-        } catch (err) {
-          reject(err);
-        }
-      }),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("runtime.sendMessage timeout")), timeoutMs)
-      ),
-    ]);
+    let timer = null;
+    try {
+      return await Promise.race([
+        new Promise((resolve, reject) => {
+          try {
+            Promise.resolve(sendFn.call(runtime, payload)).then(resolve, reject);
+          } catch (err) {
+            reject(err);
+          }
+        }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("runtime.sendMessage timeout")), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
-  function closeActiveOverlay() {
+  function closeActiveOverlay(restoreFocus = false) {
+    const prevTrigger = activeTriggerEl;
+    activeTriggerEl = null;
+    if (prevTrigger?.setAttribute) {
+      prevTrigger.setAttribute("aria-expanded", "false");
+    }
     if (activeOverlayEl) {
       activeOverlayEl.remove();
       activeOverlayEl = null;
@@ -996,6 +1045,11 @@
     if (activeBackdropEl) {
       activeBackdropEl.remove();
       activeBackdropEl = null;
+    }
+    if (restoreFocus && prevTrigger?.isConnected && typeof prevTrigger.focus === "function") {
+      try {
+        prevTrigger.focus({ preventScroll: true });
+      } catch (_) {}
     }
   }
 
@@ -1006,13 +1060,17 @@
         ? String(currentSettings.customActionUrl || "").trim()
         : AI_PRESET_TEMPLATES[preset] || AI_PRESET_TEMPLATES.chatgpt;
     if (!template) return canonicalUrl;
-    if (template.includes("{{url}}")) {
-      return template.replace(/\{\{url\}\}/g, encodeURIComponent(canonicalUrl));
-    }
-    return template;
+    const validTemplate = RULES?.validateActionUrl ? RULES.validateActionUrl(template) : template;
+    if (!validTemplate) return null;
+    const resolved = validTemplate.includes("{{url}}")
+      ? validTemplate.replace(/\{\{url\}\}/g, encodeURIComponent(canonicalUrl))
+      : validTemplate;
+    return RULES?.validateActionUrl ? RULES.validateActionUrl(resolved) : resolved;
   }
 
   function showLaunchFeedback(triggerEl, labelKey) {
+    const msg = tr(labelKey);
+    announceStatus(msg);
     if (!triggerEl?.classList?.contains("xstamp-badge")) return;
     if (triggerEl.__xstampFeedbackTimer) clearTimeout(triggerEl.__xstampFeedbackTimer);
     const subEl = triggerEl.querySelector(".xstamp-sub");
@@ -1020,7 +1078,7 @@
       triggerEl.dataset.origSub = subEl.textContent || "";
     }
     triggerEl.classList.add("xstamp-badge--launched");
-    if (subEl) subEl.textContent = tr(labelKey);
+    if (subEl) subEl.textContent = msg;
     triggerEl.__xstampFeedbackTimer = setTimeout(() => {
       triggerEl.classList.remove("xstamp-badge--launched");
       if (subEl && triggerEl.dataset.origSub !== undefined) {
@@ -1038,10 +1096,14 @@
   }
 
   function openPostInConfiguredAi(canonicalUrl, triggerEl) {
+    const targetUrl = resolveAiTargetUrl(canonicalUrl);
+    if (!targetUrl) {
+      showLaunchFeedback(triggerEl, "feedbackBlockedUrl");
+      return;
+    }
     try {
       globalThis.navigator?.clipboard?.writeText?.(`${canonicalUrl}\n\n`)?.catch?.(() => {});
     } catch (_) {}
-    const targetUrl = resolveAiTargetUrl(canonicalUrl);
     const isCustomScheme = !/^https?:\/\//i.test(targetUrl);
     const a = document.createElement("a");
     a.href = targetUrl;
@@ -1068,40 +1130,88 @@
       try { clickTarget.click?.(); } catch (_) {}
       if ((globalThis.location?.href || "") !== beforeHref) navigated = true;
     }
-    if (!navigated && post?.quotedPostUrl) {
+    const safeQuotedUrl =
+      post?.quotedPostUrl && (!RULES?.isSafeXPostUrl || RULES.isSafeXPostUrl(post.quotedPostUrl))
+        ? post.quotedPostUrl
+        : null;
+    if (!navigated && safeQuotedUrl) {
       setTimeout(() => {
         if ((globalThis.location?.href || "") === beforeHref) {
-          globalThis.location?.assign?.(post.quotedPostUrl);
+          globalThis.location?.assign?.(safeQuotedUrl);
         }
       }, 90);
     }
   }
 
-  function positionFloatingCard(card, triggerEl, width, estHeight) {
+  function positionFloatingCard(card, triggerEl, fallbackWidth, fallbackHeight) {
     const vw = globalThis.innerWidth || 1024;
     const vh = globalThis.innerHeight || 768;
+    const measured = card.getBoundingClientRect?.();
+    const width = measured && measured.width > 0 ? measured.width : fallbackWidth;
+    const height = measured && measured.height > 0 ? measured.height : fallbackHeight;
     const rect = triggerEl.getBoundingClientRect();
     const left = Math.max(10, Math.min(vw - width - 10, (rect.right || 220) - width));
     const top =
-      (rect.bottom || 100) + estHeight + 12 <= vh
+      (rect.bottom || 100) + height + 12 <= vh
         ? (rect.bottom || 100) + 6
-        : Math.max(10, (rect.top || 100) - estHeight - 6);
+        : Math.max(10, (rect.top || 100) - height - 6);
     card.style.left = `${Math.round(left)}px`;
     card.style.top = `${Math.round(top)}px`;
   }
 
+  function bindDialogFocusTrap(container) {
+    container.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveOverlay(true);
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusables = Array.from(
+        container.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+  }
+
   function openScoreInspector(triggerEl, article, post, verdict) {
-    closeActiveOverlay();
+    closeActiveOverlay(false);
+    const vw = globalThis.innerWidth || 1024;
+    const useMobileSheet = isIPadOrIOSEnvironment() && vw <= 520;
+    const titleId = `xstamp-inspector-title-${++overlaySeq}`;
+
     const card = document.createElement("div");
-    card.className = "xstamp-inspector";
+    card.className = useMobileSheet
+      ? "xstamp-inspector xstamp-inspector--sheet"
+      : "xstamp-inspector";
     card.setAttribute("role", "dialog");
+    card.setAttribute("aria-labelledby", titleId);
+    if (useMobileSheet) card.setAttribute("aria-modal", "true");
+    card.setAttribute("tabindex", "-1");
 
     const top = document.createElement("div");
     top.className = "xstamp-inspector-top";
     const title = document.createElement("div");
+    title.id = titleId;
     title.className = "xstamp-inspector-title";
     const disp = RULES.getCategoryDisplay(verdict.category, currentSettings.language);
-    title.textContent = `${disp.icon} ${disp.label}`;
+    const titleIcon = document.createElement("span");
+    titleIcon.setAttribute("aria-hidden", "true");
+    titleIcon.textContent = `${disp.icon} `;
+    const titleText = document.createElement("span");
+    titleText.textContent = disp.label;
+    title.appendChild(titleIcon);
+    title.appendChild(titleText);
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "xstamp-inspector-close";
@@ -1109,7 +1219,7 @@
     closeBtn.textContent = "×";
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      closeActiveOverlay();
+      closeActiveOverlay(true);
     });
     top.appendChild(title);
     top.appendChild(closeBtn);
@@ -1170,7 +1280,7 @@
     const meta = document.createElement("div");
     meta.className = "xstamp-inspector-meta";
     const engineSpan = document.createElement("span");
-    const latTxt = verdict.latencyMs ? ` · ${verdict.latencyMs}ms` : "";
+    const latTxt = verdict.latencyMs ? ` · ${verdict.latencyMs}\u00A0ms` : "";
     engineSpan.textContent = `${verdict.engineId || "local"}${latTxt}`;
     const tokSpan = document.createElement("span");
     const inTok = Number(verdict.inputTokens || 0);
@@ -1234,9 +1344,30 @@
 
     card.addEventListener("pointerdown", (e) => e.stopPropagation());
     card.addEventListener("click", (e) => e.stopPropagation());
-    (document.body || document.documentElement).appendChild(card);
+    bindDialogFocusTrap(card);
+
+    const hostRoot = document.body || document.documentElement;
+    if (useMobileSheet) {
+      const backdrop = document.createElement("div");
+      backdrop.className = "xstamp-override-backdrop";
+      backdrop.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveOverlay(true);
+      });
+      hostRoot.appendChild(backdrop);
+      activeBackdropEl = backdrop;
+    }
+    hostRoot.appendChild(card);
     activeOverlayEl = card;
-    positionFloatingCard(card, triggerEl, 288, 250);
+    activeTriggerEl = triggerEl;
+    triggerEl?.setAttribute?.("aria-expanded", "true");
+    if (!useMobileSheet) {
+      positionFloatingCard(card, triggerEl, 288, 250);
+    }
+    try {
+      closeBtn.focus({ preventScroll: true });
+    } catch (_) {}
   }
 
   async function applyAuthorOverrideAction(article, post, mode) {
@@ -1280,33 +1411,39 @@
   }
 
   function openOverrideMenu(triggerEl, article, post, currentVerdict) {
-    closeActiveOverlay();
+    closeActiveOverlay(false);
     const normHandle = normalizeAuthorHandle(post?.authorHandle);
     const activeMode =
       (normHandle && currentOverrides[normHandle]?.mode) || currentVerdict?.userOverride || "auto";
     const vw = globalThis.innerWidth || 1024;
     const useMobileSheet = isIPadOrIOSEnvironment() && vw <= 520;
+    const headerId = `xstamp-menu-header-${++overlaySeq}`;
 
     const menu = document.createElement("div");
     menu.className = useMobileSheet
       ? "xstamp-override-menu xstamp-override-menu--sheet"
       : "xstamp-override-menu";
     menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-labelledby", headerId);
 
     const header = document.createElement("div");
+    header.id = headerId;
     header.className = "xstamp-override-header";
     header.textContent = normHandle
       ? tr("menuHeaderAuthor", { handle: normHandle })
       : tr("menuHeaderSingle");
     menu.appendChild(header);
 
+    const menuButtons = [];
     const hasQuotedSource = Boolean(post?.quotedPostUrl || post?.hasQuoteCardDom);
     if (hasQuotedSource) {
       const srcBtn = document.createElement("button");
       srcBtn.type = "button";
+      srcBtn.setAttribute("role", "menuitem");
       srcBtn.className = "xstamp-override-opt xstamp-override-opt--source";
       const iconSpan = document.createElement("span");
       iconSpan.className = "xstamp-override-opt-icon";
+      iconSpan.setAttribute("aria-hidden", "true");
       iconSpan.textContent = "↗";
       const labelSpan = document.createElement("span");
       labelSpan.textContent = post.quotedAuthorHandle
@@ -1318,10 +1455,11 @@
       srcBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        closeActiveOverlay();
+        closeActiveOverlay(false);
         openQuotedSource(article, post);
       });
       menu.appendChild(srcBtn);
+      menuButtons.push(srcBtn);
     }
 
     const options = [
@@ -1332,13 +1470,18 @@
       { mode: "auto", icon: "↺", cls: "xstamp-override-opt--auto", label: tr("menuOptAuto") },
     ];
 
+    let initialFocusBtn = null;
     for (const opt of options) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `xstamp-override-opt ${opt.cls}${activeMode === opt.mode ? " is-active" : ""}`;
+      const isSelected = activeMode === opt.mode;
+      btn.setAttribute("role", "menuitemradio");
+      btn.setAttribute("aria-checked", isSelected ? "true" : "false");
+      btn.className = `xstamp-override-opt ${opt.cls}${isSelected ? " is-active" : ""}`;
       btn.setAttribute("data-override-mode", opt.mode);
       const iconSpan = document.createElement("span");
       iconSpan.className = "xstamp-override-opt-icon";
+      iconSpan.setAttribute("aria-hidden", "true");
       iconSpan.textContent = opt.icon;
       const labelSpan = document.createElement("span");
       labelSpan.textContent = opt.label;
@@ -1351,7 +1494,41 @@
         applyAuthorOverrideAction(article, post, opt.mode);
       });
       menu.appendChild(btn);
+      menuButtons.push(btn);
+      if (isSelected) initialFocusBtn = btn;
     }
+
+    menu.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveOverlay(true);
+        return;
+      }
+      if (menuButtons.length === 0) return;
+      const idx = menuButtons.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        menuButtons[(idx + 1 + menuButtons.length) % menuButtons.length].focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        menuButtons[(idx - 1 + menuButtons.length) % menuButtons.length].focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        e.stopPropagation();
+        menuButtons[0].focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        e.stopPropagation();
+        menuButtons[menuButtons.length - 1].focus();
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveOverlay(true);
+      }
+    });
 
     menu.addEventListener("click", (e) => e.stopPropagation());
     menu.addEventListener("contextmenu", (e) => {
@@ -1366,16 +1543,21 @@
       backdrop.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        closeActiveOverlay();
+        closeActiveOverlay(true);
       });
       hostRoot.appendChild(backdrop);
       activeBackdropEl = backdrop;
     }
     hostRoot.appendChild(menu);
     activeOverlayEl = menu;
+    activeTriggerEl = triggerEl;
+    triggerEl?.setAttribute?.("aria-expanded", "true");
     if (!useMobileSheet) {
       positionFloatingCard(menu, triggerEl, 244, hasQuotedSource ? 264 : 228);
     }
+    try {
+      (initialFocusBtn || menuButtons[0])?.focus({ preventScroll: true });
+    } catch (_) {}
   }
 
   function handleStampClick(triggerEl, article, post, verdict) {
@@ -1542,9 +1724,12 @@
     badge.title = tr("stampTooltip");
     badge.setAttribute("role", "button");
     badge.setAttribute("tabindex", "0");
+    badge.setAttribute("aria-haspopup", "dialog");
+    badge.setAttribute("aria-expanded", "false");
 
     const iconEl = document.createElement("span");
     iconEl.className = "xstamp-icon";
+    iconEl.setAttribute("aria-hidden", "true");
     iconEl.textContent = disp.icon;
 
     const textGroup = document.createElement("div");
@@ -1886,6 +2071,7 @@
     "xstamp-override-menu",
     "xstamp-override-backdrop",
     "xstamp-inspector",
+    "xstamp-sr-only",
   ];
 
   function isOnlySelfMutation(mutations) {
@@ -1925,14 +2111,18 @@
 
   if (typeof globalThis.document?.addEventListener === "function") {
     document.addEventListener("pointerdown", (e) => {
-      if (activeOverlayEl && !activeOverlayEl.contains(e.target)) closeActiveOverlay();
+      if (activeOverlayEl && !activeOverlayEl.contains(e.target)) closeActiveOverlay(false);
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeActiveOverlay();
+      if (e.key === "Escape" && activeOverlayEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveOverlay(true);
+      }
     });
   }
 
-  globalThis.chrome?.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
+  EXT?.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
     (async () => {
       if (!message) {
         sendResponse({ ok: false });
@@ -1999,28 +2189,11 @@
     return true;
   });
 
-  function setupIPadHomeScreenExportRemodel() {
-    if (!isIPadOrIOSEnvironment()) return;
-    function stripStandaloneInstallMeta() {
-      for (const el of document.querySelectorAll('link[rel~="manifest"]')) el.remove();
-      for (const el of document.querySelectorAll(
-        'meta[name="apple-mobile-web-app-capable"], meta[name="mobile-web-app-capable"]'
-      )) {
-        el.remove();
-      }
-    }
-    stripStandaloneInstallMeta();
-    if (document.head) {
-      new MutationObserver(stripStandaloneInstallMeta).observe(document.head, {
-        childList: true,
-        subtree: true,
-      });
-    }
-  }
-
   async function init() {
     syncXPageTheme();
-    setupIPadHomeScreenExportRemodel();
+    try {
+      globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", syncXPageTheme);
+    } catch (_) {}
     try {
       const res = await sendRuntimeMessage({ type: "GET_STATE" }, 3500);
       if (res?.ok) {
@@ -2047,6 +2220,7 @@
     extractEngagementSignals,
     extractPostData,
     resolveAiTargetUrl,
+    parseOpaqueLuminance,
   };
 
   if (IS_REAL_DOM) {

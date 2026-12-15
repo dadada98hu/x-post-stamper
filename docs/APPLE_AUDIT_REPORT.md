@@ -1,0 +1,30 @@
+# X Post Stamper — Apple Official Spec Audit Report (v4.2.0)
+
+> Audit Baseline: Apple Developer Official Documentation (Safari Web Extensions, App Store Review Guidelines 4.4.2, macOS/iOS HIG, Accessibility, Apple Style Guide — verified 2026-12-15) · Audited Base Commit: `deb080a` · Target Release: `v4.2.0` · Verified with `xcrun safari-web-extension-converter` (Xcode 27.3 `27C47`) & Node.js 22 (`23/23` tests passing).
+
+## Executive Summary
+
+X Post Stamper underwent a two-track read-only audit against official Apple Safari Web Extension documentation, App Store Review Guidelines (`4.4.2`), macOS/iOS/iPadOS Human Interface Guidelines, Accessibility, and Apple Style Guide. Two P0 security/functional defects, multiple Safari conversion and App Store compliance issues, and comprehensive Light/Dark HIG, Accessibility, and 8-language localization gaps were resolved and verified.
+
+## Verified Findings & Resolutions
+
+### 1. Security, Sender Isolation & MV3 Reliability
+| Severity | Area | Finding | Resolution |
+|---|---|---|---|
+| P0 | `src/background/service-worker.js` | `const isExtensionPage = !sender?.tab` misclassified tab-opened `options_ui` pages as untrusted content scripts (redacting keys and blocking Save/Test/Import), while `CLEAR_CACHE` and `CLEAR_AUTHOR_OVERRIDES` missed `isExtensionPage` checks. | Implemented `isTrustedExtensionSender(sender)` checking `sender.id` + `runtime.getURL("")` prefix (allowing both popup and tab-hosted Options pages while rejecting `x.com` content scripts); guarded `CLEAR_CACHE` and `CLEAR_AUTHOR_OVERRIDES`. |
+| P0 | `src/shared/decision-rules.js`, `src/content/content.js`, `src/background/service-worker.js` | `customActionUrl` accepted `javascript:` / `data:` / `file:` schemes and programmatically clicked `<a href=...>`; quoted fallback called `location.assign` without host validation. | Added `validateActionUrl()` blocking script/data/file/extension/control-char URLs across content, options, and service worker; added `isSafeXPostUrl()` enforcing `https://(x|twitter).com/`. |
+| P1 | `src/shared/providers.js` & `service-worker.js` | Plaintext remote `http://` allowed for credentialed OpenAI gateways; raw API keys stored in memory cooldown map & unredacted error strings; active 429 cooldown still burned a network request; `Promise.all` failed healthy sibling chunks/posts; `AbortError` surfaced raw DOMException. | Enforced `HTTPS` for remote OpenAI-compatible endpoints (`HTTP` loopback-only); added `redactSecrets()` and opaque hashed cooldown keys persisted via `storage.session`; short-circuited requests during active cooldown; wrapped `AbortError` as readable timeout; switched split/chunk execution to `Promise.allSettled`; snapshotted `enqueuePersist` payloads; whitelisted settings keys & override modes; invalidated matching cache on import and scoring-setting changes. |
+
+### 2. Safari Web Extension & App Store Compliance
+| Severity | Area | Finding | Resolution |
+|---|---|---|---|
+| P1 | `src/manifests/safari.json` (and `chrome.json`, `firefox.json`) | `xcrun safari-web-extension-converter` emitted warning for unsupported `options_ui.open_in_tab`; Safari manifest missed `optional_host_permissions` and Retina icon sizes (`32/64/96/256/512`); all manifests requested unnecessary `"tabs"` permission. | Removed `open_in_tab` from `safari.json`; added `optional_host_permissions`; generated crisp `16–512 px` Retina icon set; reduced `permissions` across all 3 targets to `["storage", "scripting"]`; unified `globalThis.browser || globalThis.chrome`; verified **0 warnings** in `xcrun safari-web-extension-converter`. |
+| P1 | `src/content/content.js` | `setupIPadHomeScreenExportRemodel()` stripped X's `<link rel="manifest">` and `apple-mobile-web-app-capable` via an un-debounced `<head>` MutationObserver (App Store 4.4.2 risk + iOS CPU churn). | Removed `setupIPadHomeScreenExportRemodel()` completely. |
+| P2 | `src/popup/popup.js` & `src/options/options.js` | Missing Safari site-access or origin-permission denial guidance; `popup.js` hardcoded `v4.0`. | Added read-only `permissions.contains({ origins: ["https://x.com/*"] })` guidance banner in Popup, explicit host-permission denial status in Settings, and dynamic `runtime.getManifest().version`. |
+
+### 3. Adaptive Apple HIG UI, Accessibility & 8-Language Localization
+| Severity | Area | Finding | Resolution |
+|---|---|---|---|
+| P1 | `src/options/options.html` & `options.js` | Over 90% of Settings UI was hardcoded English despite claiming 8 languages; `<html lang="en">` never updated dynamically. | Localized 100% of Settings UI via `data-i18n` across all 8 languages with live language preview, dynamic `<html lang>` & `document.title`, `⌘S`/`Ctrl+S` save shortcut, `replaceChildren()`, and localized override mode labels. |
+| P1 | `popup.css`, `options.css`, `content.css` & `content.js` | Hardcoded dark-only UI; fixed `372px` popup overflowed compact iOS/iPadOS sheets; `syncXPageTheme()` misdetected transparent `rgba(0,0,0,0)` as dark; missing `:focus-visible`, high-contrast, reduced-transparency, and coarse-pointer 44px targets; Score Inspector & Override Menu lacked focus management and ARIA keyboard navigation. | Implemented `:root { color-scheme: light dark; }` adaptive Apple Light/Dark palettes, responsive 320px-safe popup layout (`overflow=False` verified in Light & Dark), safe-area insets, 44px coarse-pointer targets, `prefers-contrast: more`, `forced-colors`, `prefers-reduced-transparency`, full `prefers-reduced-motion`, alpha-aware `parseOpaqueLuminance()`, focus trap & restoration, `role="menuitemradio"` + arrow-key nav, `aria-live="polite"`, `:focus-within` dimmed-tweet clarity, and mobile bottom-sheet Score Inspector. |
+| P2 | `src/shared/i18n.js` | ASCII `...` and `->`, inconsistent `ms` spacing, non-inclusive blacklist/whitelist wording, and inconsistent `zh-TW` (`原帖`/`原貼`/`貼文`). | Normalized typography (`…`, `→`, `{latency}\u00A0ms`), inclusive Allowlist/Blocklist wording, unified `zh-TW` (`貼文`/`原貼文`), and enforced automated checks in `tests/i18n.test.mjs`. |

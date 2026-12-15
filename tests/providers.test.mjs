@@ -148,3 +148,67 @@ test("Ollama local provider runs without an API key", async () => {
   assert.equal(testRes.ok, true);
   assert.ok(testRes.detail.includes("ollama:qwen2.5:7b"));
 });
+
+test("OpenAI-compatible provider rejects plaintext remote HTTP endpoints", async () => {
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "p1", authorHandle: "@dev", text: "Hello" }],
+        {
+          provider: "openai_compatible",
+          openaiBaseUrl: "http://remote-gateway.example/v1",
+          openaiApiKey: "sk-mock-key-12345678",
+          openaiModel: "gpt-4.1-mini",
+        },
+        { fetchImpl: async () => { throw new Error("should not call fetch"); } }
+      ),
+    /HTTPS/i
+  );
+});
+
+test("Gemini provider enforces 429 cooldown without burning redundant requests and stores opaque hashes only", async () => {
+  PROVIDERS._resetCooldowns();
+  let calls = 0;
+  const mockFetch = async () => {
+    calls += 1;
+    return {
+      ok: false,
+      status: 429,
+      headers: { get: () => "60" },
+      text: async () => JSON.stringify({ error: { message: "Quota exceeded for AIzaSyFakeKey1234567890" } }),
+    };
+  };
+
+  const secretKey = "AIzaSyFakeKey1234567890";
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "r1", authorHandle: "@a", text: "test" }],
+        { provider: "gemini_decisions", geminiApiKey: secretKey },
+        { fetchImpl: mockFetch }
+      ),
+    (err) => {
+      assert.equal(err.status, 429);
+      assert.ok(!err.message.includes(secretKey), "Error message must redact API key");
+      return true;
+    }
+  );
+
+  // Cooldown map must not contain raw API key
+  const exported = PROVIDERS.exportCooldowns();
+  assert.equal(Object.keys(exported).includes(secretKey), false);
+  assert.equal(Object.keys(exported).length, 1);
+
+  // Immediate second call short-circuits without hitting fetch
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "r2", authorHandle: "@a", text: "test2" }],
+        { provider: "gemini_decisions", geminiApiKey: secretKey },
+        { fetchImpl: mockFetch }
+      ),
+    (err) => err.code === "RATE_LIMITED"
+  );
+  assert.equal(calls, 1);
+  PROVIDERS._resetCooldowns();
+});

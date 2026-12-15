@@ -83,13 +83,15 @@ Or download prebuilt ZIPs for Chrome, Firefox, and Safari from [Releases](https:
   ```bash
   xcrun safari-web-extension-converter dist/safari --project-location ./safari-app --app-name "XPostStamper"
   ```
+  `dist/safari` ships full Retina icon sizes (`16–512 px`), `optional_host_permissions`, and converts with **0 warnings**. After enabling in **Safari → Settings → Extensions**, grant site access for `x.com` (the popup detects missing site access and prompts directly).
 
 ## Permissions & notes
 
-- **Permissions**: Requests only `storage`, `tabs`, and `scripting`. No `cookies`, no `history`, no `nativeMessaging`.
-- **Client-side only**: No backend, proxy, or telemetry. API keys live in browser local storage inside the extension context and are never exposed to `x.com` page scripts.
+- **Minimal permissions**: Requests only `storage` and `scripting` (no `tabs`, `cookies`, `history`, or `nativeMessaging`). Custom BYOK endpoints request per-origin permission on demand via `optional_host_permissions`.
+- **Client-side & hardened**: No backend, proxy, or telemetry. API keys live in browser local storage inside the extension origin only, remote OpenAI-compatible gateways require HTTPS, custom URL templates block `javascript:`/`data:`/`file:` schemes, and error logs redact secrets. See [SECURITY.md](SECURITY.md) and the [Apple Official Spec Audit Report](docs/APPLE_AUDIT_REPORT.md).
+- **Adaptive HIG & Accessibility**: Popup, Settings, and on-page Verdict Inspector adapt automatically to system Light/Dark mode, `prefers-contrast: more`, `forced-colors`, `prefers-reduced-transparency`, and `prefers-reduced-motion`, with full keyboard/VoiceOver navigation and 44px mobile sheet targets.
 - **X DOM churn**: X frequently A/B tests markup. If a new layout breaks extraction, opening an issue with the snippet helps a lot.
-- **8 Languages**: Built-in translations for English, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, and Spanish (CI verifies 100% key and placeholder parity).
+- **Full 8 Languages**: 100% native translations across stamps, inspector, popup, and Settings for English, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, and Spanish (CI verifies key/placeholder parity and typographic hygiene).
 
 ## Contributing & License
 

@@ -1,3 +1,4 @@
+const EXT = globalThis.browser || globalThis.chrome;
 const I18N = globalThis.__XSTAMP_I18N;
 let currentLang = "auto";
 
@@ -5,6 +6,9 @@ const els = {
   appName: document.getElementById("appName"),
   engineStatus: document.getElementById("engineStatus"),
   statusPill: document.getElementById("statusPill"),
+  siteAccessBanner: document.getElementById("siteAccessBanner"),
+  siteAccessText: document.getElementById("siteAccessText"),
+  siteAccessBtn: document.getElementById("siteAccessBtn"),
   setupBanner: document.getElementById("setupBanner"),
   setupBannerText: document.getElementById("setupBannerText"),
   setupBannerBtn: document.getElementById("setupBannerBtn"),
@@ -44,10 +48,30 @@ function tr(key, params) {
   return I18N.t(key, params, currentLang);
 }
 
+function getExtensionVersion() {
+  try {
+    return EXT?.runtime?.getManifest?.()?.version || "4.2.0";
+  } catch (_) {
+    return "4.2.0";
+  }
+}
+
 function formatCompact(num) {
   const n = Number(num || 0);
-  if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
+  if (!Number.isFinite(n)) return "0";
+  const locale = I18N.resolveLanguage(currentLang);
+  try {
+    if (n >= 10000) {
+      return new Intl.NumberFormat(locale, {
+        notation: "compact",
+        maximumFractionDigits: 1,
+      }).format(n);
+    }
+    return new Intl.NumberFormat(locale).format(n);
+  } catch (_) {
+    if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
+    return String(n);
+  }
 }
 
 function providerLabel(provider) {
@@ -57,8 +81,23 @@ function providerLabel(provider) {
   return tr("providerGemini");
 }
 
+function renderEngineSubtitle(provider) {
+  els.engineStatus.replaceChildren();
+  els.engineStatus.appendChild(document.createTextNode(`${providerLabel(provider)} `));
+  const verSpan = document.createElement("span");
+  verSpan.className = "subtitle-ver";
+  verSpan.textContent = `·\u00A0v${getExtensionVersion()}`;
+  els.engineStatus.appendChild(verSpan);
+}
+
 function applyLabels() {
+  const resolved = I18N.resolveLanguage(currentLang);
+  document.documentElement.lang = resolved;
+  document.title = tr("appName");
+
   els.appName.textContent = tr("appName");
+  els.siteAccessText.textContent = tr("popupSiteAccessBanner");
+  els.siteAccessBtn.textContent = tr("popupSiteAccessBtn");
   els.setupBannerText.textContent = tr("popupSetupBanner");
   els.setupBannerBtn.textContent = tr("popupSetupCta");
   els.lblTodayFlagged.textContent = tr("popupTodayFlagged");
@@ -81,13 +120,26 @@ function applyLabels() {
   els.clearOverridesBtn.textContent = tr("popupResetOverrides");
 }
 
+async function checkSiteAccessBanner() {
+  if (!EXT?.permissions?.contains) {
+    els.siteAccessBanner.hidden = true;
+    return;
+  }
+  try {
+    const granted = await EXT.permissions.contains({ origins: ["https://x.com/*"] });
+    els.siteAccessBanner.hidden = Boolean(granted);
+  } catch (_) {
+    els.siteAccessBanner.hidden = true;
+  }
+}
+
 function renderState(res) {
   if (!res?.ok) return;
   const { settings, stats, cacheSize, hasApiKey, overrideCounts } = res;
   currentLang = settings.language || "auto";
   applyLabels();
 
-  els.engineStatus.textContent = `${providerLabel(settings.provider)} · v4.0`;
+  renderEngineSubtitle(settings.provider);
   els.statusPill.className = "status-pill";
   if (settings.provider === "local_only") {
     els.statusPill.textContent = tr("badgeOfflineMode");
@@ -117,43 +169,71 @@ function renderState(res) {
 
   const trusted = Number(overrideCounts?.trusted || 0);
   const blocked = Number(overrideCounts?.blocked || 0);
-  const latencyTxt = stats.lastLatencyMs ? ` · ${stats.lastLatencyMs}ms` : "";
+  const latencyTxt = stats.lastLatencyMs ? ` · ${stats.lastLatencyMs}\u00A0ms` : "";
   els.footerNote.textContent =
     tr("popupFooterSummary", { cache: cacheSize || 0, trusted, blocked }) + latencyTxt;
   els.clearOverridesBtn.disabled = trusted + blocked + Number(overrideCounts?.adult || 0) === 0;
 }
 
 async function notifyActiveXTabs(message) {
-  const tabs = await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
+  if (!EXT?.tabs?.query) return;
+  const tabs = await EXT.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
   for (const tab of tabs) {
+    if (!tab.id) continue;
     try {
-      await chrome.tabs.sendMessage(tab.id, message);
+      await EXT.tabs.sendMessage(tab.id, message);
     } catch (_) {}
   }
 }
 
 async function loadState() {
-  const res = await chrome.runtime.sendMessage({ type: "GET_STATE" });
-  renderState(res);
+  applyLabels();
+  renderEngineSubtitle("gemini_decisions");
+  els.statusPill.className = "status-pill status-pill--muted";
+  els.statusPill.textContent = tr("badgeOfflineMode");
+  els.footerNote.textContent = tr("popupFooterSummary", { cache: 0, trusted: 0, blocked: 0 });
+  await checkSiteAccessBanner();
+  if (!EXT?.runtime?.sendMessage) return;
+  try {
+    const res = await EXT.runtime.sendMessage({ type: "GET_STATE" });
+    if (res?.ok) {
+      renderState(res);
+    } else {
+      els.footerNote.textContent = tr("popupLoadError");
+    }
+  } catch (_) {
+    els.footerNote.textContent = tr("popupLoadError");
+  }
 }
 
 async function onToggleChange() {
-  const res = await chrome.runtime.sendMessage({
-    type: "UPDATE_SETTINGS",
-    settings: {
-      enabled: els.toggleEnabled.checked,
-      dimNegative: els.toggleDimNegative.checked,
-      showPositiveStamp: els.toggleShowPositive.checked,
-    },
-  });
-  if (res?.ok) await loadState();
+  if (!EXT?.runtime?.sendMessage) return;
+  try {
+    const res = await EXT.runtime.sendMessage({
+      type: "UPDATE_SETTINGS",
+      settings: {
+        enabled: els.toggleEnabled.checked,
+        dimNegative: els.toggleDimNegative.checked,
+        showPositiveStamp: els.toggleShowPositive.checked,
+      },
+    });
+    if (res?.ok) await loadState();
+  } catch (_) {}
 }
 
-function openOptions() {
-  if (chrome.runtime.openOptionsPage) {
-    chrome.runtime.openOptionsPage();
-  } else {
-    chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" });
+async function openOptions() {
+  try {
+    if (EXT?.runtime?.openOptionsPage) {
+      await EXT.runtime.openOptionsPage();
+    } else if (EXT?.tabs?.create && EXT?.runtime?.getURL) {
+      await EXT.tabs.create({ url: EXT.runtime.getURL("options/options.html") });
+    } else if (EXT?.runtime?.sendMessage) {
+      await EXT.runtime.sendMessage({ type: "OPEN_OPTIONS" });
+    }
+  } catch (_) {
+    if (EXT?.tabs?.create && EXT?.runtime?.getURL) {
+      EXT.tabs.create({ url: EXT.runtime.getURL("options/options.html") });
+    }
   }
 }
 
@@ -162,6 +242,19 @@ els.toggleDimNegative.addEventListener("change", onToggleChange);
 els.toggleShowPositive.addEventListener("change", onToggleChange);
 els.openOptionsBtn.addEventListener("click", openOptions);
 els.setupBannerBtn.addEventListener("click", openOptions);
+
+els.siteAccessBtn.addEventListener("click", async () => {
+  if (!EXT?.permissions?.request) return;
+  try {
+    const granted = await EXT.permissions.request({
+      origins: ["https://x.com/*", "https://twitter.com/*"],
+    });
+    if (granted) {
+      els.siteAccessBanner.hidden = true;
+      await notifyActiveXTabs({ type: "RESCAN_PAGE" });
+    }
+  } catch (_) {}
+});
 
 els.rescanBtn.addEventListener("click", async () => {
   els.rescanBtn.disabled = true;
@@ -178,14 +271,16 @@ els.rescanBtn.addEventListener("click", async () => {
 });
 
 els.clearCacheBtn.addEventListener("click", async () => {
-  await chrome.runtime.sendMessage({ type: "CLEAR_CACHE", resetStats: false });
+  if (!EXT?.runtime?.sendMessage) return;
+  await EXT.runtime.sendMessage({ type: "CLEAR_CACHE", resetStats: false });
   await notifyActiveXTabs({ type: "RESCAN_PAGE" });
   await loadState();
 });
 
 els.clearOverridesBtn.addEventListener("click", async () => {
+  if (!EXT?.runtime?.sendMessage) return;
   els.clearOverridesBtn.disabled = true;
-  await chrome.runtime.sendMessage({ type: "CLEAR_AUTHOR_OVERRIDES" });
+  await EXT.runtime.sendMessage({ type: "CLEAR_AUTHOR_OVERRIDES" });
   await loadState();
 });
 

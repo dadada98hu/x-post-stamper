@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>X Post Stamper</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
@@ -10,21 +10,26 @@
   <main class="panel">
     <header class="header">
       <div class="brand">
-        <div class="seal-mark">印</div>
+        <div class="seal-mark" aria-hidden="true">印</div>
         <div>
           <h1 class="title" id="appName">X Post Stamper</h1>
-          <p class="subtitle" id="engineStatus">Gemini Decisions · v4.0</p>
+          <p class="subtitle" id="engineStatus">Gemini Decisions · v4.2.0</p>
         </div>
       </div>
-      <span class="status-pill" id="statusPill">Local Rules</span>
+      <span class="status-pill" id="statusPill" role="status" aria-live="polite">Local Rules</span>
     </header>
+
+    <div class="setup-banner setup-banner--site" id="siteAccessBanner" hidden>
+      <span id="siteAccessText">Site access for x.com is not granted yet.</span>
+      <button type="button" class="setup-cta" id="siteAccessBtn">Allow Access</button>
+    </div>
 
     <div class="setup-banner" id="setupBanner" hidden>
       <span id="setupBannerText">No API key configured yet.</span>
-      <button type="button" class="setup-cta" id="setupBannerBtn">Configure -></button>
+      <button type="button" class="setup-cta" id="setupBannerBtn">Configure →</button>
     </div>
 
-    <section class="stats-grid">
+    <section class="stats-grid" aria-label="Statistics">
       <div class="stat-card">
         <div class="stat-val" id="todayFlagged">0</div>
         <div class="stat-lbl" id="lblTodayFlagged">Filtered Today</div>
@@ -39,7 +44,7 @@
       </div>
     </section>
 
-    <section class="breakdown">
+    <section class="breakdown" aria-label="Category Breakdown">
       <div class="chip chip--marketing">
         <span id="lblChipMarketing">Slop</span>
         <strong id="marketingCount">0</strong>
@@ -68,7 +73,7 @@
           <div class="toggle-title" id="lblToggleEnabled">Enable X Post Stamper</div>
           <div class="toggle-desc" id="descToggleEnabled">Auto-stamp posts on X</div>
         </div>
-        <input type="checkbox" id="toggleEnabled" />
+        <input type="checkbox" id="toggleEnabled" checked />
       </label>
 
       <label class="toggle-row">
@@ -76,15 +81,15 @@
           <div class="toggle-title" id="lblToggleDim">Auto-dim low-value &amp; slop posts</div>
           <div class="toggle-desc" id="descToggleDim">Fade noise to 36% opacity</div>
         </div>
-        <input type="checkbox" id="toggleDimNegative" />
+        <input type="checkbox" id="toggleDimNegative" checked />
       </label>
 
       <label class="toggle-row">
         <div>
-          <div class="toggle-title" id="lblTogglePositive">Show Worth Reading stamps</div>
+          <div class="toggle-title" id="lblTogglePositive">Show “Worth Reading” green stamps</div>
           <div class="toggle-desc" id="descTogglePositive">Use minimal badge when off</div>
         </div>
-        <input type="checkbox" id="toggleShowPositive" />
+        <input type="checkbox" id="toggleShowPositive" checked />
       </label>
     </section>
 
@@ -96,7 +101,7 @@
     </footer>
 
     <div class="footer-row">
-      <div class="footer-note" id="footerNote">0 cached</div>
+      <div class="footer-note" id="footerNote" aria-live="polite">0 cached</div>
       <button type="button" class="btn-link" id="clearOverridesBtn" disabled>Reset Overrides</button>
     </div>
   </main>

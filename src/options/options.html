@@ -2,24 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>X Post Stamper — Settings</title>
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
-  <div class="wrap">
+  <main class="wrap">
     <header class="hero">
       <div class="hero-brand">
-        <div class="seal-mark">印</div>
+        <div class="seal-mark" aria-hidden="true">印</div>
         <div>
-          <h1 id="pageTitle">X Post Stamper — Settings</h1>
-          <p class="hero-sub" id="heroSub">100% client-side BYOK. Your keys stay strictly in browser local storage.</p>
+          <h1 id="pageTitle" data-i18n="optionsPageTitle">X Post Stamper — Settings</h1>
+          <p class="hero-sub" id="heroSub" data-i18n="optionsHeroSub">100% client-side BYOK. Your keys stay strictly in browser local storage.</p>
         </div>
       </div>
       <div class="lang-box">
-        <label for="languageSelect">Language / 语言</label>
+        <label for="languageSelect" data-i18n="optionsLangLabel">Language</label>
         <select id="languageSelect">
-          <option value="auto">Auto (Browser)</option>
+          <option value="auto" data-i18n="optionsLangAuto">Auto (Browser)</option>
           <option value="en">English</option>
           <option value="zh-CN">简体中文</option>
           <option value="zh-TW">繁體中文</option>
@@ -33,143 +33,143 @@
     </header>
 
     <section class="card">
-      <h2>1. AI Provider &amp; API Key (BYOK)</h2>
+      <h2 data-i18n="optionsSectionProvider">1. AI Provider &amp; API Key (BYOK)</h2>
       <div class="field">
-        <label for="providerSelect">Classification Engine</label>
+        <label for="providerSelect" data-i18n="optionsEngineLabel">Classification Engine</label>
         <select id="providerSelect">
-          <option value="gemini_decisions">Google Gemini Decisions API (gemini-decision-1 · 0 Output Tokens · Free Tier)</option>
-          <option value="openai_compatible">OpenAI-Compatible (OpenAI / OpenRouter / DeepSeek / Groq)</option>
-          <option value="ollama">Local Ollama / LM Studio (100% Private · No Key)</option>
-          <option value="local_only">Offline Rules Only (Official Sources, Ads &amp; Overrides · 0 API Calls)</option>
+          <option value="gemini_decisions" data-i18n="optionsEngineGemini">Google Gemini Decisions API (gemini-decision-1 · 0 Output Tokens · Free Tier)</option>
+          <option value="openai_compatible" data-i18n="optionsEngineOpenAI">OpenAI-Compatible (OpenAI / OpenRouter / DeepSeek / Groq)</option>
+          <option value="ollama" data-i18n="optionsEngineOllama">Local Ollama / LM Studio (100% Private · No Key)</option>
+          <option value="local_only" data-i18n="optionsEngineLocalOnly">Offline Rules Only (Official Sources, Ads &amp; Overrides · 0 API Calls)</option>
         </select>
       </div>
 
       <div id="geminiFields" class="provider-group">
         <div class="field">
           <label for="geminiApiKey">
-            Google AI Studio API Key
-            <a class="hint-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key ↗</a>
+            <span data-i18n="optionsGeminiKeyLabel">Google AI Studio API Key</span>
+            <a class="hint-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="optionsGetFreeKey">Get a free key ↗</a>
           </label>
           <div class="secret-row">
-            <input type="password" id="geminiApiKey" placeholder="AIza..." autocomplete="off" />
-            <button type="button" class="btn-small" id="toggleGeminiKey">Show</button>
+            <input type="password" id="geminiApiKey" placeholder="AIza…" autocomplete="off" spellcheck="false" />
+            <button type="button" class="btn-small" id="toggleGeminiKey" aria-pressed="false" data-i18n="optionsShowSecret">Show</button>
           </div>
-          <p class="help">Uses <code>gemini-decision-1</code> with <strong>0 output tokens</strong> (calibrated prefill) and optional cloud low-res visual inspection. Works on the free AI Studio tier.</p>
+          <p class="help" data-i18n="optionsGeminiHelp">Uses gemini-decision-1 with 0 output tokens (calibrated prefill) and optional cloud low-res visual inspection. Works on the free AI Studio tier.</p>
         </div>
         <label class="check-row">
-          <input type="checkbox" id="multimodalEnabled" />
-          <span>Enable cloud-fetched low-res multimodal image/video evaluation (0 local upload bandwidth)</span>
+          <input type="checkbox" id="multimodalEnabled" checked />
+          <span data-i18n="optionsMultimodalLabel">Enable cloud-fetched low-res multimodal image/video evaluation (0 local upload bandwidth)</span>
         </label>
       </div>
 
       <div id="openaiFields" class="provider-group" hidden>
         <div class="grid-2">
           <div class="field">
-            <label for="openaiBaseUrl">API Base URL</label>
-            <input type="url" id="openaiBaseUrl" placeholder="https://api.openai.com/v1" />
+            <label for="openaiBaseUrl" data-i18n="optionsOpenaiBaseUrlLabel">API Base URL</label>
+            <input type="url" id="openaiBaseUrl" placeholder="https://api.openai.com/v1" spellcheck="false" />
           </div>
           <div class="field">
-            <label for="openaiModel">Model ID</label>
-            <input type="text" id="openaiModel" placeholder="gpt-4.1-mini" />
+            <label for="openaiModel" data-i18n="optionsOpenaiModelLabel">Model ID</label>
+            <input type="text" id="openaiModel" placeholder="gpt-4.1-mini" spellcheck="false" />
           </div>
         </div>
         <div class="field">
-          <label for="openaiApiKey">API Key</label>
+          <label for="openaiApiKey" data-i18n="optionsOpenaiKeyLabel">API Key</label>
           <div class="secret-row">
-            <input type="password" id="openaiApiKey" placeholder="sk-..." autocomplete="off" />
-            <button type="button" class="btn-small" id="toggleOpenaiKey">Show</button>
+            <input type="password" id="openaiApiKey" placeholder="sk-…" autocomplete="off" spellcheck="false" />
+            <button type="button" class="btn-small" id="toggleOpenaiKey" aria-pressed="false" data-i18n="optionsShowSecret">Show</button>
           </div>
-          <p class="help">Compatible with OpenAI, OpenRouter (<code>https://openrouter.ai/api/v1</code>), DeepSeek, Groq, or any OpenAI Chat Completions gateway.</p>
+          <p class="help" data-i18n="optionsOpenaiHelp">Compatible with OpenAI, OpenRouter (https://openrouter.ai/api/v1), DeepSeek, Groq, or any HTTPS OpenAI Chat Completions gateway (HTTP allowed for localhost only).</p>
         </div>
       </div>
 
       <div id="ollamaFields" class="provider-group" hidden>
         <div class="grid-2">
           <div class="field">
-            <label for="ollamaBaseUrl">Local Endpoint</label>
-            <input type="url" id="ollamaBaseUrl" placeholder="http://localhost:11434/v1" />
+            <label for="ollamaBaseUrl" data-i18n="optionsOllamaBaseUrlLabel">Local Endpoint</label>
+            <input type="url" id="ollamaBaseUrl" placeholder="http://localhost:11434/v1" spellcheck="false" />
           </div>
           <div class="field">
-            <label for="ollamaModel">Local Model</label>
-            <input type="text" id="ollamaModel" placeholder="qwen2.5:7b" />
+            <label for="ollamaModel" data-i18n="optionsOllamaModelLabel">Local Model</label>
+            <input type="text" id="ollamaModel" placeholder="qwen2.5:7b" spellcheck="false" />
           </div>
         </div>
-        <p class="help">Make sure Ollama allows browser extension origins via <code>OLLAMA_ORIGINS="*" ollama serve</code>.</p>
+        <p class="help" data-i18n="optionsOllamaHelp">Ensure Ollama allows browser extension origins via OLLAMA_ORIGINS="*" ollama serve.</p>
       </div>
 
       <div class="row-actions">
-        <button type="button" class="btn btn--primary" id="saveBtn">Save Settings</button>
-        <button type="button" class="btn btn--secondary" id="testBtn">Test Connection</button>
-        <span class="status-msg" id="statusMsg"></span>
+        <button type="button" class="btn btn--primary" id="saveBtn" data-i18n="optionsSaveBtn">Save Settings</button>
+        <button type="button" class="btn btn--secondary" id="testBtn" data-i18n="optionsTestBtn">Test Connection</button>
+        <span class="status-msg" id="statusMsg" role="status" aria-live="polite"></span>
       </div>
     </section>
 
     <section class="card">
-      <h2>2. Filtering Sensitivity &amp; Behavior</h2>
+      <h2 data-i18n="optionsSectionBehavior">2. Filtering Sensitivity &amp; Behavior</h2>
       <div class="grid-2">
         <div class="field">
-          <label for="sensitivitySelect">Anti-Slop Sensitivity</label>
+          <label for="sensitivitySelect" data-i18n="optionsSensitivityLabel">Anti-Slop Sensitivity</label>
           <select id="sensitivitySelect">
-            <option value="balanced">Balanced (Recommended · Tech &amp; AI Default)</option>
-            <option value="strict">Strict Anti-Slop (Aggressive Clout &amp; Hype Filtering)</option>
-            <option value="gentle">Gentle (Clear Scams, Ads &amp; Heavy Promo Only)</option>
+            <option value="balanced" data-i18n="optionsSensitivityBalanced">Balanced (Recommended · Tech &amp; AI Default)</option>
+            <option value="strict" data-i18n="optionsSensitivityStrict">Strict Anti-Slop (Aggressive Clout &amp; Hype Filtering)</option>
+            <option value="gentle" data-i18n="optionsSensitivityGentle">Gentle (Clear Scams, Ads &amp; Heavy Promo Only)</option>
           </select>
         </div>
         <div class="field">
-          <label for="clickActionSelect">On Stamp Click</label>
+          <label for="clickActionSelect" data-i18n="optionsClickActionLabel">On Stamp Selection</label>
           <select id="clickActionSelect">
-            <option value="inspect">Open Calibrated Score Breakdown Popover</option>
-            <option value="copy">Copy Canonical Post URL</option>
-            <option value="open_ai">Open Directly in Configured AI Tool</option>
+            <option value="inspect" data-i18n="optionsClickInspect">Open Calibrated Score Breakdown Popover</option>
+            <option value="copy" data-i18n="optionsClickCopy">Copy Canonical Post URL</option>
+            <option value="open_ai" data-i18n="optionsClickOpenAi">Open Directly in Configured AI Tool</option>
           </select>
         </div>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label for="aiPresetSelect">AI Quick-Open Destination</label>
+          <label for="aiPresetSelect" data-i18n="optionsAiPresetLabel">AI Quick-Open Destination</label>
           <select id="aiPresetSelect">
-            <option value="chatgpt">ChatGPT (chatgpt.com)</option>
-            <option value="claude">Claude (claude.ai)</option>
-            <option value="perplexity">Perplexity (perplexity.ai)</option>
-            <option value="gemini">Gemini (gemini.google.com)</option>
-            <option value="custom">Custom URL / Deep-Link Template</option>
+            <option value="chatgpt" data-i18n="optionsPresetChatGPT">ChatGPT (chatgpt.com)</option>
+            <option value="claude" data-i18n="optionsPresetClaude">Claude (claude.ai)</option>
+            <option value="perplexity" data-i18n="optionsPresetPerplexity">Perplexity (perplexity.ai)</option>
+            <option value="gemini" data-i18n="optionsPresetGemini">Gemini (gemini.google.com)</option>
+            <option value="custom" data-i18n="optionsPresetCustom">Custom URL / Deep-Link Template</option>
           </select>
         </div>
         <div class="field" id="customUrlField" hidden>
-          <label for="customActionUrl">URL Template (use <code>{{url}}</code>)</label>
-          <input type="text" id="customActionUrl" placeholder="https://chatgpt.com/?q={{url}}" />
+          <label for="customActionUrl" data-i18n="optionsCustomUrlLabel">URL Template (use {{url}})</label>
+          <input type="text" id="customActionUrl" placeholder="https://chatgpt.com/?q={{url}}" spellcheck="false" />
         </div>
       </div>
 
       <div class="checks-stack">
         <label class="check-row">
-          <input type="checkbox" id="stampAdsLocally" />
-          <span>Filter Promoted Ads locally with 0 API tokens</span>
+          <input type="checkbox" id="stampAdsLocally" checked />
+          <span data-i18n="optionsStampAdsLabel">Filter Promoted Ads locally with 0 API tokens</span>
         </label>
         <label class="check-row">
-          <input type="checkbox" id="neverDimAdult" />
-          <span>Classify 18+ / NSFW separately and never dim or mislabel as marketing/scam</span>
+          <input type="checkbox" id="neverDimAdult" checked />
+          <span data-i18n="optionsNeverDimAdultLabel">Classify 18+ / NSFW separately and never dim or mislabel as marketing/scam</span>
         </label>
         <label class="check-row">
           <input type="checkbox" id="autoUnmaskAdult" />
-          <span>Automatically click "Show" on X sensitive media overlays (opt-in)</span>
+          <span data-i18n="optionsAutoUnmaskAdultLabel">Automatically select “Show” on X sensitive media overlays (opt-in)</span>
         </label>
       </div>
     </section>
 
     <section class="card">
       <div class="card-head-row">
-        <h2>3. Author Memory (Allowlist &amp; Blocklist)</h2>
+        <h2 data-i18n="optionsSectionOverrides">3. Author Memory (Allowlist &amp; Blocklist)</h2>
         <div class="mini-actions">
-          <button type="button" class="btn-small" id="exportBtn">Export JSON</button>
-          <button type="button" class="btn-small" id="importBtn">Import JSON</button>
+          <button type="button" class="btn-small" id="exportBtn" data-i18n="optionsExportBtn">Export JSON</button>
+          <button type="button" class="btn-small" id="importBtn" data-i18n="optionsImportBtn">Import JSON</button>
           <input type="file" id="importFile" accept="application/json" hidden />
         </div>
       </div>
       <div id="overridesContainer" class="overrides-list"></div>
     </section>
-  </div>
+  </main>
 
   <script src="../shared/i18n.js"></script>
   <script src="options.js"></script>

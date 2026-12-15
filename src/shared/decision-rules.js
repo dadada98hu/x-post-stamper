@@ -81,13 +81,69 @@
     );
   }
 
+  const BLOCKED_ACTION_SCHEMES = new Set([
+    "javascript:",
+    "data:",
+    "vbscript:",
+    "file:",
+    "blob:",
+    "about:",
+    "chrome:",
+    "chrome-extension:",
+    "moz-extension:",
+    "safari-extension:",
+    "safari-web-extension:",
+    "edge:",
+    "view-source:",
+    "filesystem:",
+  ]);
+
+  const ALLOWED_X_HOSTS = new Set([
+    "x.com",
+    "www.x.com",
+    "mobile.x.com",
+    "twitter.com",
+    "www.twitter.com",
+    "mobile.twitter.com",
+  ]);
+
   function sanitizeText(str, maxLen = 2200) {
     if (!str) return "";
     return String(str)
-      .replace(/\[POST_\d+\]/g, "[POST]")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+      .replace(/\[POST_\d+\]/gi, "[POST]")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, maxLen);
+  }
+
+  function validateActionUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 2048) return null;
+    if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+    const sample = trimmed.replace(/\{\{url\}\}/g, "https%3A%2F%2Fx.com%2Fexample%2Fstatus%2F1");
+    let parsed;
+    try {
+      parsed = new URL(sample);
+    } catch (_) {
+      return null;
+    }
+    const proto = String(parsed.protocol || "").toLowerCase();
+    if (!proto || !/^[a-z][a-z0-9+.-]*:$/.test(proto)) return null;
+    if (BLOCKED_ACTION_SCHEMES.has(proto)) return null;
+    if ((proto === "https:" || proto === "http:") && !parsed.hostname) return null;
+    return trimmed;
+  }
+
+  function isSafeXPostUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return false;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      return parsed.protocol === "https:" && ALLOWED_X_HOSTS.has(parsed.hostname.toLowerCase());
+    } catch (_) {
+      return false;
+    }
   }
 
   function normalizeTwitterImageUrl(rawUrl) {
@@ -1034,6 +1090,8 @@
     isAiLabInsiderHandle,
     isOfficialSourceHandle,
     sanitizeText,
+    validateActionUrl,
+    isSafeXPostUrl,
     normalizeTwitterImageUrl,
     normalizePostImages,
     normalizeTwitterVideoUrl,

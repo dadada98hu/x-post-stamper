@@ -33,6 +33,16 @@ test("i18n supports all 8 world languages with 100% key and placeholder parity",
         extractPlaceholders(i18n.STRINGS.en[key]),
         `Placeholder mismatch for ${locale}.${key}`
       );
+      assert.equal(
+        dict[key].includes("..."),
+        false,
+        `ASCII ellipsis '...' forbidden in ${locale}.${key}; use typographic '…'`
+      );
+      assert.equal(
+        dict[key].includes("->"),
+        false,
+        `ASCII arrow '->' forbidden in ${locale}.${key}; use '→'`
+      );
     }
   }
 });

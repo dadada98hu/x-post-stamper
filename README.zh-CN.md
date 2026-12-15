@@ -56,11 +56,13 @@ npm run verify
   ```bash
   xcrun safari-web-extension-converter dist/safari --project-location ./safari-app --app-name "XPostStamper"
   ```
+  `dist/safari` 内置完整 Retina 图标（`16–512 px`）与 `optional_host_permissions`，经 `xcrun safari-web-extension-converter` **0 警告**转换；在「Safari 浏览器 → 设置 → 扩展」启用后允许访问 `x.com` 即可（弹窗会自动检测权限并给出引导）。
 
 ## 权限与说明
 
-- 仅申请 `storage`、`tabs`、`scripting`，不碰 `cookies`、`history` 和 `nativeMessaging`。
-- 100% 浏览器本地运行，无中转服务器、无埋点，API Key 不暴露给 `x.com` 页面脚本。
+- **最小权限原则**：三端清单均仅申请 `storage` 和 `scripting`（已移除不必要的 `tabs` 权限，更不碰 `cookies`、`history` 和 `nativeMessaging`），自定义 BYOK 接口按需申请单域名主机权限。
+- **纯本地与安全加固**：无中转服务器、无埋点，API Key 仅限扩展同源页面访问且报错日志自动脱敏；远程 OpenAI 兼容网关强制 HTTPS；自定义快捷打开模板拦截 `javascript:`/`data:`/`file:` 等危险协议。详见 [SECURITY.md](SECURITY.md) 与 [苹果官方规范审计报告](docs/APPLE_AUDIT_REPORT.md)。
+- **自适应浅/深色与无障碍**：弹窗、完整 8 语设置页与站内评分卡片均自动跟随系统浅/深色模式、高对比度、降低透明度与减弱动态效果，并支持完整键盘焦点导航与移动端 44px 底部抽屉交互。
 - X 前端 DOM 经常做 A/B 改版，如果碰到某些推文提取异常欢迎提 Issue 贴 HTML 片段。
 
 欢迎提 PR 补充 [`src/shared/handles.js`](src/shared/handles.js) 中的优质工程/开源账号或新测试用例，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。[MIT License](LICENSE)。

@@ -1,3 +1,4 @@
+const EXT = globalThis.browser || globalThis.chrome;
 const I18N = globalThis.__XSTAMP_I18N;
 let currentLang = "auto";
 let latestOverrides = {};
@@ -50,6 +51,41 @@ function setStatus(text, tone = "ok") {
         : "status-msg";
 }
 
+function overrideModeLabel(mode) {
+  switch (mode) {
+    case "trusted":
+      return tr("overrideModeTrusted");
+    case "adult":
+      return tr("overrideModeAdult");
+    case "blocked_marketing":
+      return tr("overrideModeBlockedMarketing");
+    case "blocked_scam":
+      return tr("overrideModeBlockedScam");
+    default:
+      return String(mode || "");
+  }
+}
+
+function syncSecretToggleLabel(inputEl, btnEl) {
+  const showing = inputEl.type === "text";
+  btnEl.textContent = showing ? tr("optionsHideSecret") : tr("optionsShowSecret");
+  btnEl.setAttribute("aria-pressed", showing ? "true" : "false");
+}
+
+function applyLocalization() {
+  const resolved = I18N.resolveLanguage(currentLang);
+  document.documentElement.lang = resolved;
+  document.title = tr("optionsPageTitle");
+
+  for (const node of document.querySelectorAll("[data-i18n]")) {
+    const key = node.getAttribute("data-i18n");
+    if (key) node.textContent = tr(key);
+  }
+  syncSecretToggleLabel(els.geminiApiKey, els.toggleGeminiKey);
+  syncSecretToggleLabel(els.openaiApiKey, els.toggleOpenaiKey);
+  renderOverridesList(latestOverrides);
+}
+
 function syncProviderVisibility() {
   const p = els.providerSelect.value;
   els.geminiFields.hidden = p !== "gemini_decisions";
@@ -84,7 +120,7 @@ function collectSettingsFromForm() {
 
 function renderOverridesList(overrides) {
   latestOverrides = overrides || {};
-  els.overridesContainer.innerHTML = "";
+  els.overridesContainer.replaceChildren();
   const entries = Object.entries(latestOverrides);
   if (entries.length === 0) {
     const empty = document.createElement("p");
@@ -106,16 +142,18 @@ function renderOverridesList(overrides) {
     strong.textContent = handle;
     const pill = document.createElement("span");
     pill.className = `override-pill override-pill--${mode}`;
-    pill.textContent = mode;
+    pill.textContent = overrideModeLabel(mode);
     meta.appendChild(strong);
     meta.appendChild(pill);
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
     removeBtn.className = "btn-small";
-    removeBtn.textContent = "Remove";
+    removeBtn.textContent = tr("optionsRemoveBtn");
+    removeBtn.setAttribute("aria-label", tr("optionsRemoveHandleAria", { handle }));
     removeBtn.addEventListener("click", async () => {
-      const res = await chrome.runtime.sendMessage({
+      if (!EXT?.runtime?.sendMessage) return;
+      const res = await EXT.runtime.sendMessage({
         type: "SET_AUTHOR_OVERRIDE",
         handle,
         mode: "auto",
@@ -130,89 +168,153 @@ function renderOverridesList(overrides) {
 }
 
 async function loadOptions() {
-  const res = await chrome.runtime.sendMessage({ type: "GET_STATE" });
-  if (!res?.ok) return;
-  const s = res.settings;
-  currentLang = s.language || "auto";
-  els.pageTitle.textContent = tr("optionsPageTitle");
-  els.heroSub.textContent = tr("optionsHeroSub");
-
-  els.languageSelect.value = s.language || "auto";
-  els.providerSelect.value = s.provider || "gemini_decisions";
-  els.geminiApiKey.value = s.geminiApiKey || "";
-  els.multimodalEnabled.checked = s.multimodalEnabled !== false;
-  els.openaiBaseUrl.value = s.openaiBaseUrl || "https://api.openai.com/v1";
-  els.openaiModel.value = s.openaiModel || "gpt-4.1-mini";
-  els.openaiApiKey.value = s.openaiApiKey || "";
-  els.ollamaBaseUrl.value = s.ollamaBaseUrl || "http://localhost:11434/v1";
-  els.ollamaModel.value = s.ollamaModel || "qwen2.5:7b";
-  els.sensitivitySelect.value = s.sensitivity || "balanced";
-  els.clickActionSelect.value = s.clickAction || "inspect";
-  els.aiPresetSelect.value = s.aiDestinationPreset || "chatgpt";
-  els.customActionUrl.value = s.customActionUrl || "https://chatgpt.com/?q={{url}}";
-  els.stampAdsLocally.checked = s.stampAdsLocally !== false;
-  els.neverDimAdult.checked = s.neverDimAdult !== false;
-  els.autoUnmaskAdult.checked = Boolean(s.autoUnmaskAdult);
-
+  applyLocalization();
   syncProviderVisibility();
   syncCustomUrlVisibility();
-  renderOverridesList(res.authorOverrides);
+  if (!EXT?.runtime?.sendMessage) return;
+
+  try {
+    const res = await EXT.runtime.sendMessage({ type: "GET_STATE" });
+    if (!res?.ok) return;
+    const s = res.settings;
+    currentLang = s.language || "auto";
+
+    els.languageSelect.value = s.language || "auto";
+    els.providerSelect.value = s.provider || "gemini_decisions";
+    els.geminiApiKey.value = s.geminiApiKey || "";
+    els.multimodalEnabled.checked = s.multimodalEnabled !== false;
+    els.openaiBaseUrl.value = s.openaiBaseUrl || "https://api.openai.com/v1";
+    els.openaiModel.value = s.openaiModel || "gpt-4.1-mini";
+    els.openaiApiKey.value = s.openaiApiKey || "";
+    els.ollamaBaseUrl.value = s.ollamaBaseUrl || "http://localhost:11434/v1";
+    els.ollamaModel.value = s.ollamaModel || "qwen2.5:7b";
+    els.sensitivitySelect.value = s.sensitivity || "balanced";
+    els.clickActionSelect.value = s.clickAction || "inspect";
+    els.aiPresetSelect.value = s.aiDestinationPreset || "chatgpt";
+    els.customActionUrl.value = s.customActionUrl || "https://chatgpt.com/?q={{url}}";
+    els.stampAdsLocally.checked = s.stampAdsLocally !== false;
+    els.neverDimAdult.checked = s.neverDimAdult !== false;
+    els.autoUnmaskAdult.checked = Boolean(s.autoUnmaskAdult);
+
+    latestOverrides = res.authorOverrides || {};
+    applyLocalization();
+    syncProviderVisibility();
+    syncCustomUrlVisibility();
+  } catch (err) {
+    setStatus(tr("optionsTestFailed", { error: err?.message || String(err) }), "error");
+  }
 }
 
 function wirePasswordToggle(inputEl, btnEl) {
   btnEl.addEventListener("click", () => {
     const showing = inputEl.type === "text";
     inputEl.type = showing ? "password" : "text";
-    btnEl.textContent = showing ? "Show" : "Hide";
+    syncSecretToggleLabel(inputEl, btnEl);
   });
 }
 
 wirePasswordToggle(els.geminiApiKey, els.toggleGeminiKey);
 wirePasswordToggle(els.openaiApiKey, els.toggleOpenaiKey);
 
+els.languageSelect.addEventListener("change", () => {
+  currentLang = els.languageSelect.value;
+  applyLocalization();
+});
 els.providerSelect.addEventListener("change", syncProviderVisibility);
 els.aiPresetSelect.addEventListener("change", syncCustomUrlVisibility);
 
 async function ensureOriginPermission(rawUrl) {
-  if (!chrome?.permissions?.request || !rawUrl) return;
+  if (!EXT?.permissions || !rawUrl) return { ok: true };
+  let origin = "";
   try {
     const u = new URL(rawUrl);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return;
-    await chrome.permissions.request({ origins: [`${u.origin}/*`] });
-  } catch (_) {}
+    if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: true };
+    origin = u.origin;
+  } catch (_) {
+    return { ok: true };
+  }
+  const pattern = `${origin}/*`;
+  try {
+    if (typeof EXT.permissions.contains === "function") {
+      const already = await EXT.permissions.contains({ origins: [pattern] });
+      if (already) return { ok: true };
+    }
+    if (typeof EXT.permissions.request === "function") {
+      const granted = await EXT.permissions.request({ origins: [pattern] });
+      if (!granted) {
+        return { ok: false, error: tr("optionsOriginDenied", { origin }) };
+      }
+    }
+    return { ok: true };
+  } catch (_) {
+    return { ok: true };
+  }
 }
 
-els.saveBtn.addEventListener("click", async () => {
+async function saveSettings() {
   const settings = collectSettingsFromForm();
   if (settings.provider === "openai_compatible") {
-    await ensureOriginPermission(settings.openaiBaseUrl);
+    const perm = await ensureOriginPermission(settings.openaiBaseUrl);
+    if (!perm.ok) {
+      setStatus(perm.error, "error");
+      return;
+    }
   } else if (settings.provider === "ollama") {
-    await ensureOriginPermission(settings.ollamaBaseUrl);
+    const perm = await ensureOriginPermission(settings.ollamaBaseUrl);
+    if (!perm.ok) {
+      setStatus(perm.error, "error");
+      return;
+    }
   }
   currentLang = settings.language;
-  const res = await chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", settings });
+  if (!EXT?.runtime?.sendMessage) {
+    applyLocalization();
+    setStatus(tr("optionsSaved"), "ok");
+    return;
+  }
+  const res = await EXT.runtime.sendMessage({ type: "UPDATE_SETTINGS", settings });
   if (res?.ok) {
-    els.pageTitle.textContent = tr("optionsPageTitle");
-    els.heroSub.textContent = tr("optionsHeroSub");
+    applyLocalization();
     setStatus(tr("optionsSaved"), "ok");
   } else {
-    setStatus(res?.error || "Save failed", "error");
+    setStatus(tr("optionsSaveFailed", { error: res?.error || "Unknown error" }), "error");
+  }
+}
+
+els.saveBtn.addEventListener("click", saveSettings);
+
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    saveSettings();
   }
 });
 
 els.testBtn.addEventListener("click", async () => {
   const settings = collectSettingsFromForm();
   if (settings.provider === "openai_compatible") {
-    await ensureOriginPermission(settings.openaiBaseUrl);
+    const perm = await ensureOriginPermission(settings.openaiBaseUrl);
+    if (!perm.ok) {
+      setStatus(perm.error, "error");
+      return;
+    }
   } else if (settings.provider === "ollama") {
-    await ensureOriginPermission(settings.ollamaBaseUrl);
+    const perm = await ensureOriginPermission(settings.ollamaBaseUrl);
+    if (!perm.ok) {
+      setStatus(perm.error, "error");
+      return;
+    }
   }
   setStatus(tr("optionsTesting"), "muted");
   els.testBtn.disabled = true;
   try {
-    const res = await chrome.runtime.sendMessage({ type: "TEST_CONNECTION", settings });
+    const res = await EXT.runtime.sendMessage({ type: "TEST_CONNECTION", settings });
     if (res?.ok) {
-      setStatus(tr("optionsTestSuccess", { latency: res.latencyMs, detail: res.detail }), "ok");
+      const detail =
+        res.engineId === "local-only"
+          ? tr("optionsTestLocalDetail")
+          : res.detail || `${res.engineId || "ok"}`;
+      setStatus(tr("optionsTestSuccess", { latency: res.latencyMs ?? 0, detail }), "ok");
     } else {
       setStatus(tr("optionsTestFailed", { error: res?.error || "Unknown error" }), "error");
     }
@@ -246,7 +348,7 @@ els.importFile.addEventListener("change", async () => {
   try {
     const parsed = JSON.parse(await file.text());
     const overrides = parsed?.authorOverrides || parsed;
-    const res = await chrome.runtime.sendMessage({
+    const res = await EXT.runtime.sendMessage({
       type: "IMPORT_OVERRIDES",
       authorOverrides: overrides,
     });
