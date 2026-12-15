@@ -9,6 +9,7 @@
 [![CI](https://github.com/dadada98hu/x-post-stamper/actions/workflows/ci.yml/badge.svg)](https://github.com/dadada98hu/x-post-stamper/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3%20(Chrome%20%7C%20Firefox%20%7C%20Safari)-0ea5e9?style=flat-square)](#installation)
+[![8 Languages](https://img.shields.io/badge/Languages-8%20(EN%20%7C%20ZH%20%7C%20JA%20%7C%20KO%20%7C%20DE%20%7C%20FR%20%7C%20ES)-8b5cf6?style=flat-square)](src/shared/i18n.js)
 [![Zero Runtime Deps](https://img.shields.io/badge/Dependencies-Zero-f59e0b?style=flat-square)](package.json)
 
 [English](README.md) · [简体中文](README.zh-CN.md)

@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.1.0 — 8-Language Global Localization & Social Preview (2026-12-15)
+
+### Highlights
+- **Full 8-Language Localization (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `de`, `fr`, `es`)**: Native translations across stamps, verdict score inspector, author memory menus, popup dashboard, and settings, with automatic regional browser locale detection (`zh-Hant`/`zh-HK`, `ja-JP`, `ko-KR`, `de-AT`, `fr-CA`, `es-MX`, etc.).
+- **Strict i18n CI Parity**: Expanded `tests/i18n.test.mjs` to enforce 100% key and placeholder parity across all 8 languages.
+- **Repository Presentation**: Added crisp 1280×640 Social Preview artwork for GitHub / X / Reddit link sharing.
+
 ## v4.0.0 — Open-Source Release (2026-12-09)
 
 ### Highlights

@@ -5,10 +5,48 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const i18n = require("../src/shared/i18n.js");
 
-test("i18n has 100% key parity between English and Simplified Chinese", () => {
+const EXPECTED_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es"];
+
+function extractPlaceholders(str) {
+  return [...String(str).matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+}
+
+test("i18n supports all 8 world languages with 100% key and placeholder parity", () => {
+  assert.deepEqual(i18n.LOCALES, EXPECTED_LOCALES);
   const enKeys = Object.keys(i18n.STRINGS.en).sort();
-  const zhKeys = Object.keys(i18n.STRINGS["zh-CN"]).sort();
-  assert.deepEqual(enKeys, zhKeys);
+
+  for (const locale of EXPECTED_LOCALES) {
+    const dict = i18n.STRINGS[locale];
+    assert.ok(dict, `Missing locale dictionary: ${locale}`);
+    assert.deepEqual(
+      Object.keys(dict).sort(),
+      enKeys,
+      `Key mismatch in locale ${locale}`
+    );
+    for (const key of enKeys) {
+      assert.ok(
+        typeof dict[key] === "string" && dict[key].trim().length > 0,
+        `Empty translation for ${locale}.${key}`
+      );
+      assert.deepEqual(
+        extractPlaceholders(dict[key]),
+        extractPlaceholders(i18n.STRINGS.en[key]),
+        `Placeholder mismatch for ${locale}.${key}`
+      );
+    }
+  }
+});
+
+test("i18n resolves regional browser tags across all 8 languages", () => {
+  assert.equal(i18n.resolveLanguage("zh-Hant"), "zh-TW");
+  assert.equal(i18n.resolveLanguage("zh-HK"), "zh-TW");
+  assert.equal(i18n.resolveLanguage("zh-Hans"), "zh-CN");
+  assert.equal(i18n.resolveLanguage("ja-JP"), "ja");
+  assert.equal(i18n.resolveLanguage("ko-KR"), "ko");
+  assert.equal(i18n.resolveLanguage("de-AT"), "de");
+  assert.equal(i18n.resolveLanguage("fr-CA"), "fr");
+  assert.equal(i18n.resolveLanguage("es-MX"), "es");
+  assert.equal(i18n.resolveLanguage("en-GB"), "en");
 });
 
 test("i18n interpolates placeholders cleanly across locales", () => {
@@ -21,7 +59,11 @@ test("i18n interpolates placeholders cleanly across locales", () => {
     "二手蹭热度 · 看 @OpenAI"
   );
   assert.equal(
-    i18n.t("inspectorZeroOut", { inTokens: 420 }, "en"),
-    "420 in / 0 out"
+    i18n.t("subCloutSkip", { handle: "@OpenAI" }, "ja"),
+    "二番煎じ引用 · 元投稿 @OpenAI"
+  );
+  assert.equal(
+    i18n.t("inspectorZeroOut", { inTokens: 420 }, "de"),
+    "420 rein / 0 raus"
   );
 });
