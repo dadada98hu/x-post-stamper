@@ -212,3 +212,43 @@ test("Gemini provider enforces 429 cooldown without burning redundant requests a
   assert.equal(calls, 1);
   PROVIDERS._resetCooldowns();
 });
+
+test("buildOpenAIChatRequestBody sets reasoning_effort=none for fast OpenAI models and omits temperature for mandatory reasoning models", () => {
+  const sample = [{ id: "t1", authorHandle: "@dev", text: "Benchmarks for SQLite WAL." }];
+
+  const lunaBody = PROVIDERS.buildOpenAIChatRequestBody(sample, {
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-6-luna",
+    isOllama: false,
+  });
+  assert.equal(lunaBody.model, "gpt-6-luna");
+  assert.equal(lunaBody.reasoning_effort, "none");
+  assert.equal(lunaBody.temperature, 0);
+  assert.deepEqual(lunaBody.response_format, { type: "json_object" });
+
+  const astraBody = PROVIDERS.buildOpenAIChatRequestBody(sample, {
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-6.3-astra",
+    isOllama: false,
+  });
+  assert.equal("temperature" in astraBody, false);
+  assert.equal("reasoning_effort" in astraBody, false);
+  assert.deepEqual(astraBody.response_format, { type: "json_object" });
+
+  const openRouterBody = PROVIDERS.buildOpenAIChatRequestBody(sample, {
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-6-luna",
+    isOllama: false,
+  });
+  assert.equal("reasoning_effort" in openRouterBody, false);
+  assert.equal(openRouterBody.temperature, 0);
+
+  const ollamaBody = PROVIDERS.buildOpenAIChatRequestBody(sample, {
+    baseUrl: "http://localhost:11434/v1",
+    model: "qwen2.5:7b",
+    isOllama: true,
+  });
+  assert.equal("reasoning_effort" in ollamaBody, false);
+  assert.equal("response_format" in ollamaBody, false);
+  assert.equal(ollamaBody.temperature, 0);
+});

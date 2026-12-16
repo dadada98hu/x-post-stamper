@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "X Post Stamper — AI Slop & Scam Filter",
   "short_name": "XPostStamper",
-  "version": "4.3.0",
-  "description": "Real-time AI slop, clout-chasing & scam filter for X (Twitter) using 0-output-token Gemini Decisions, OpenAI, or Ollama.",
+  "version": "4.3.1",
+  "description": "Real-time AI slop, clout-chasing & scam filter for X (Twitter) — BYOK with OpenAI, local Ollama, or Gemini Decisions.",
   "permissions": [
     "storage",
     "scripting"

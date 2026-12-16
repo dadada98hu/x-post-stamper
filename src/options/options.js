@@ -104,7 +104,7 @@ function collectSettingsFromForm() {
     geminiApiKey: els.geminiApiKey.value.trim(),
     multimodalEnabled: els.multimodalEnabled.checked,
     openaiBaseUrl: els.openaiBaseUrl.value.trim() || "https://api.openai.com/v1",
-    openaiModel: els.openaiModel.value.trim() || "gpt-4.1-mini",
+    openaiModel: els.openaiModel.value.trim() || "gpt-6-luna",
     openaiApiKey: els.openaiApiKey.value.trim(),
     ollamaBaseUrl: els.ollamaBaseUrl.value.trim() || "http://localhost:11434/v1",
     ollamaModel: els.ollamaModel.value.trim() || "qwen2.5:7b",
@@ -184,7 +184,7 @@ async function loadOptions() {
     els.geminiApiKey.value = s.geminiApiKey || "";
     els.multimodalEnabled.checked = s.multimodalEnabled !== false;
     els.openaiBaseUrl.value = s.openaiBaseUrl || "https://api.openai.com/v1";
-    els.openaiModel.value = s.openaiModel || "gpt-4.1-mini";
+    els.openaiModel.value = s.openaiModel || "gpt-6-luna";
     els.openaiApiKey.value = s.openaiApiKey || "";
     els.ollamaBaseUrl.value = s.ollamaBaseUrl || "http://localhost:11434/v1";
     els.ollamaModel.value = s.ollamaModel || "qwen2.5:7b";

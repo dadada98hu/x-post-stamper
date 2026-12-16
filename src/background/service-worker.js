@@ -55,7 +55,7 @@ const DEFAULT_SETTINGS = {
   geminiModel: "gemini-decision-2",
   openaiBaseUrl: "https://api.openai.com/v1",
   openaiApiKey: "",
-  openaiModel: "gpt-4.1-mini",
+  openaiModel: "gpt-6-luna",
   ollamaBaseUrl: "http://localhost:11434/v1",
   ollamaModel: "qwen2.5:7b",
 };

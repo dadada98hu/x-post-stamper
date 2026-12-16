@@ -1,0 +1,28 @@
+name: Add Official / AI Builder Handle
+description: Suggest a verified official engineering org or open-source maintainer for the 0-token primary source directory
+title: "[Handle] Add @handle to primary sources"
+labels: ["enhancement"]
+body:
+  - type: input
+    id: handle
+    attributes:
+      label: Account Handle
+      placeholder: "@handle"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - Official Organization / Lab / Open-Source Project (OFFICIAL_SOURCE_HANDLES)
+        - Active Researcher / Core Engineer / OSS Maintainer (AI_LAB_INSIDER_HANDLES)
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: Proof / Reference
+      description: Link to official website, GitHub org, or pinned announcement confirming primary-source affiliation.
+    validations:
+      required: true

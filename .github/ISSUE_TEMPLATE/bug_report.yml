@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a DOM extraction issue, false positive/negative, or provider bug
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: browser_os
+    attributes:
+      label: Browser & OS
+      placeholder: "e.g., Firefox 136 / Edge 135 / Chrome 135 / Safari 19 on macOS"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Extension Version
+      placeholder: "e.g., v4.3.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI Provider
+      options:
+        - OpenAI / OpenAI-Compatible
+        - Local Ollama / LM Studio
+        - Google Gemini Decisions
+        - Offline Local Rules Only
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug, DOM mismatch, or misclassification clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true

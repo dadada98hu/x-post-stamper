@@ -8,7 +8,7 @@
   const GEMINI_DECISIONS_ENDPOINT =
     "https://generativelanguage.googleapis.com/v1beta/decisions";
   const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
-  const DEFAULT_OPENAI_MODEL = "gpt-4.1-mini";
+  const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
   const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1";
   const DEFAULT_OLLAMA_MODEL = "qwen2.5:7b";
   const REQUEST_TIMEOUT_MS = 20000;
@@ -297,6 +297,40 @@
     ];
   }
 
+  const OPENAI_REASONING_NONE_MODEL_RX =
+    /^(?:gpt-6-luna|gpt-6\.1-terra|gpt-6-sol|gpt-5\.6-luna|gpt-5\.6-terra|gpt-5\.4(?:-mini|-nano)?|gpt-5\.2|gpt-5(?:-mini|-nano)?)(?:-\d{4}-\d{2}-\d{2}|-latest)?$/i;
+  const OPENAI_MANDATORY_REASONING_MODEL_RX =
+    /^(?:o[134](?:-[a-z0-9.]+)?|gpt-6(?:\.\d+)?-(?:astra|cyber)|gpt-6\.[12]-sol|gpt-5(?:\.\d+)?-(?:pro|cyber|sol))(?:-.+)?$/i;
+
+  function isOfficialOpenAIEndpoint(baseUrl) {
+    try {
+      const host = new URL(baseUrl).hostname.toLowerCase();
+      return host === "api.openai.com";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function buildOpenAIChatRequestBody(posts, { baseUrl, model, isOllama }) {
+    const body = {
+      model,
+      messages: buildOpenAIChatMessages(posts),
+    };
+    const isOfficialOpenAI = !isOllama && isOfficialOpenAIEndpoint(baseUrl);
+    if (isOfficialOpenAI && OPENAI_MANDATORY_REASONING_MODEL_RX.test(model)) {
+      // Mandatory reasoning models reject temperature on Chat Completions
+    } else {
+      body.temperature = 0;
+      if (isOfficialOpenAI && OPENAI_REASONING_NONE_MODEL_RX.test(model)) {
+        body.reasoning_effort = "none";
+      }
+    }
+    if (!isOllama) {
+      body.response_format = { type: "json_object" };
+    }
+    return body;
+  }
+
   function extractJsonObject(rawText) {
     const text = String(rawText || "").trim();
     if (!text) return null;
@@ -389,14 +423,7 @@
     const headers = { "Content-Type": "application/json" };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-    const body = {
-      model,
-      temperature: 0,
-      messages: buildOpenAIChatMessages(posts),
-    };
-    if (!isOllama) {
-      body.response_format = { type: "json_object" };
-    }
+    const body = buildOpenAIChatRequestBody(posts, { baseUrl, model, isOllama });
 
     const t0 = Date.now();
     const resp = await fetchWithTimeout(
@@ -679,6 +706,7 @@
     hydrateCooldowns,
     isProviderConfigured,
     buildOpenAIChatMessages,
+    buildOpenAIChatRequestBody,
     extractJsonObject,
     mapStructuredItemToDecisionAnswers,
     evaluatePostsBatch,

@@ -4,11 +4,11 @@
 
 # X 夸唧盖章（X Post Stamper）
 
-给 X（Twitter）时间线实时鉴定 AI 营销号、二手蹭热度引用帖和诈骗帖的浏览器扩展。支持 Gemini Decisions（0 输出 Token）、OpenAI 兼容接口或本地 Ollama。
+给 X（Twitter）时间线实时鉴定 AI 营销号、二手蹭热度引用帖和诈骗帖的纯前端 BYOK 浏览器扩展。支持 OpenAI / 兼容接口、本地 Ollama / LM Studio、Google Gemini Decisions 或纯离线本地规则。
 
 [![CI](https://github.com/dadada98hu/x-post-stamper/actions/workflows/ci.yml/badge.svg)](https://github.com/dadada98hu/x-post-stamper/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
-[![Manifest V3](https://img.shields.io/badge/MV3-Chrome%20%7C%20Firefox%20%7C%20Safari-0ea5e9?style=flat-square)](#安装)
+[![Manifest V3](https://img.shields.io/badge/MV3-Chrome%20%7C%20Edge%20%7C%20Firefox%20%7C%20Safari-0ea5e9?style=flat-square)](#安装)
 [![8 Languages](https://img.shields.io/badge/原生多语言-8%20种语言-8b5cf6?style=flat-square)](src/shared/i18n.js)
 
 [English](README.md) · [简体中文](README.zh-CN.md)
@@ -29,13 +29,16 @@
 
 ## 主要特性
 
-- **默认 0 输出 Token 评分（`gemini-decision-2`）**：调用 Google Gemini Decisions API，不用让模型慢慢吐一大段 JSON，单次 prefill 直接给出 6 个维度概率（分类、0–3 干货度、营销率、蹭热度率、欺诈率、成人内容），用免费 Google AI Studio Key 就能跑；开启看图时只传 Twitter CDN 低清小图链接，不消耗本机上传带宽，单条触发 400 安全拦截会自动拆批改纯文本重试。
-- **支持自由切换模型后端**：除 Gemini Decisions 外，也可直接填任意 OpenAI 兼容接口（OpenAI / OpenRouter / DeepSeek / Groq），或者连本机 Ollama / LM Studio 离线隐私运行，甚至纯开本地规则模式（零 API 请求）。
+- **多引擎自由切换（纯客户端 BYOK，无中转服务器）**：
+  - **OpenAI 及兼容接口**：默认 `gpt-6-luna`（自动为高速分类模型配置 `reasoning_effort: "none"`，并为 `gpt-6.3-astra`/`o3` 等强制推理模型自动省略 `temperature` 防 400 报错），同时兼容 OpenRouter、DeepSeek、Groq 等任意 HTTPS 网关；
+  - **本地 Ollama / LM Studio**：直连 `localhost:11434`（如 `qwen2.5:7b`、`llama3.2`），无需 API Key、数据 100% 不离本机；
+  - **Google Gemini Decisions（`gemini-decision-2`）**：单次 prefill 0 输出 Token 评分（支持免费 Google AI Studio Key 与低清小图 CDN 视觉判断，单条 400 自动拆批纯文本重试）；
+  - **纯离线本地规则**：内置常见工程/开源账号目录与广告识别，0 API 调用、`<5ms` 直接放行。
 - **几个踩坑修出来的细节**：
   - 内置常见工程团队、开源项目名录（[`src/shared/handles.js`](src/shared/handles.js)）与金标认证组织识别，本地 `<5ms` 直接放行不耗额度；
   - 避开了 X 把普通原生视频也包在 `[data-testid="placementTracking"]` 里导致误判广告的坑；
   - 同时适配 X 旧版 `data-testid="tweet"` 和新版 Tailwind / Base UI DOM，自动跟随浅色/暗蓝/纯黑主题；
-  - 点击印章看 6 维得分、复制链接或一键丢进 ChatGPT / Claude / Perplexity / 自定义 URL 模板（`{{url}}`）；长按或右键印章可记住该博主偏好并支持 JSON 导入导出。
+  - 点击印章看 6 维得分、复制链接或一键丢进 ChatGPT / Claude / Perplexity / Gemini / 自定义 URL 模板（`{{url}}`）；长按或右键印章可记住该博主偏好并支持 JSON 导入导出。
 - **8 种语言原生适配**：内置 English / 简体中文 / 繁體中文 / 日本語 / 한국어 / Deutsch / Français / Español，跟随浏览器自动切换，也可在设置页手选。
 
 ## 安装
@@ -48,10 +51,10 @@ cd x-post-stamper
 npm run verify
 ```
 
-也可以直接从 [Releases](https://github.com/dadada98hu/x-post-stamper/releases) 下载打好的 Chrome / Firefox / Safari ZIP 包。
+也可以直接从 [Releases](https://github.com/dadada98hu/x-post-stamper/releases) 下载打好的 Chrome / Edge / Firefox / Safari ZIP 包。
 
-- **Chrome / Edge / Brave / Arc**：打开 `chrome://extensions` 开启开发者模式 → 加载已解压的扩展程序 → 选择 `dist/chrome`，在扩展设置里填免费 [Google AI Studio Key](https://aistudio.google.com/apikey) 或切到本地 Ollama。
-- **Firefox**：打开 `about:debugging#/runtime/this-firefox` → 加载临时附加组件 → 选 `dist/firefox/manifest.json`。
+- **Firefox**：从 Releases 下载 `firefox.zip`（或打开 `about:debugging#/runtime/this-firefox` → 加载临时附加组件 → 选 `dist/firefox/manifest.json`）。
+- **Microsoft Edge / Chrome / Brave / Arc**：打开 `edge://extensions` 或 `chrome://extensions` 开启开发者模式 → 加载已解压的扩展程序 → 选择 `dist/chrome`，在设置页按需选用 OpenAI、本地 Ollama、Gemini Decisions 或纯离线规则。
 - **Safari（macOS / iOS / iPadOS）**：
   ```bash
   xcrun safari-web-extension-converter dist/safari --project-location ./safari-app --app-name "XPostStamper"
@@ -60,9 +63,9 @@ npm run verify
 
 ## 权限与说明
 
-- **最小权限原则**：三端清单均仅申请 `storage` 和 `scripting`（已移除不必要的 `tabs` 权限，更不碰 `cookies`、`history` 和 `nativeMessaging`），自定义 BYOK 接口按需申请单域名主机权限。
+- **最小权限原则**：三端清单均仅申请 `storage` 和 `scripting`（不申请 `tabs`、`cookies`、`history` 和 `nativeMessaging`），自定义 BYOK 接口按需申请单域名主机权限。
 - **纯本地与安全加固**：无中转服务器、无埋点，API Key 仅限扩展同源页面访问且报错日志自动脱敏；远程 OpenAI 兼容网关强制 HTTPS；自定义快捷打开模板拦截 `javascript:`/`data:`/`file:` 等危险协议。详见 [SECURITY.md](SECURITY.md) 与 [苹果官方规范审计报告](docs/APPLE_AUDIT_REPORT.md)。
 - **自适应浅/深色与无障碍**：弹窗、完整 8 语设置页与站内评分卡片均自动跟随系统浅/深色模式、高对比度、降低透明度与减弱动态效果，并支持完整键盘焦点导航与移动端 44px 底部抽屉交互。
 - X 前端 DOM 经常做 A/B 改版，如果碰到某些推文提取异常欢迎提 Issue 贴 HTML 片段。
 
-欢迎提 PR 补充 [`src/shared/handles.js`](src/shared/handles.js) 中的优质工程/开源账号或新测试用例，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。[MIT License](LICENSE)。
+欢迎提 PR 补充 [`src/shared/handles.js`](src/shared/handles.js) 中的优质工程/开源账号或新测试用例，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。[MIT License](LICENSE)。

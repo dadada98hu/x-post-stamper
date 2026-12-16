@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.3.1 — Provider-Neutral Positioning, OpenAI GPT-6 Luna Support & Community Standards (2026-12-16)
+
+### Highlights
+- **OpenAI GPT-6 Luna & Reasoning Model Compatibility (`providers.js`)**: Upgraded default OpenAI model from `gpt-4.1-mini` to `gpt-6-luna`; added spec-compliant `buildOpenAIChatRequestBody()` that automatically sets `reasoning_effort: "none"` for fast OpenAI classification models (`gpt-6-luna`, `gpt-5.4-mini`, `gpt-6.1-terra`, etc.) and omits `temperature` for mandatory reasoning models (`gpt-6.3-astra`, `gpt-6.2-sol`, `o3`, etc.) while keeping third-party OpenAI-compatible gateways (`OpenRouter`, `DeepSeek`, `Groq`, `Ollama`) clean.
+- **Provider-Neutral Presentation & Multi-Browser Docs**: Refreshed `README.md`, `README.zh-CN.md`, Settings engine order, and MV3 manifest descriptions (`<= 132` chars) to present OpenAI, local Ollama / LM Studio, Google Gemini Decisions, and Offline Rules neutrally across Chrome, Microsoft Edge, Firefox, and Safari.
+- **Community Health Standards**: Added Contributor Covenant `CODE_OF_CONDUCT.md` and upgraded `.github/ISSUE_TEMPLATE` to structured YAML Issue Forms (`bug_report.yml`, `feature_request.yml`, `add_official_handle.yml`, `config.yml`).
+
 ## v4.3.0 — Upgrade Default Engine to Gemini Decision 2 (2026-12-16)
 
 ### Highlights
