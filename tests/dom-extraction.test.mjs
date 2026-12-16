@@ -71,6 +71,8 @@ function matchesSimple(el, selectorList) {
     if (sel === 'div[role="link"][tabindex="0"]') {
       return el.tagName === "DIV" && el.getAttribute("role") === "link" && el.getAttribute("tabindex") === "0";
     }
+    if (sel === 'div[dir="auto"]') return el.tagName === "DIV" && el.getAttribute("dir") === "auto";
+    if (sel === "[data-post-avatar]") return el.getAttribute("data-post-avatar") !== null;
     const tid = sel.match(/^\[data-testid="([^"]+)"\]$/);
     if (tid) return el.getAttribute("data-testid") === tid[1];
     if (sel === "span" || sel === "div" || sel === "time" || sel === "video" || sel === "source") {
@@ -126,6 +128,22 @@ test("extractAuthorInfo cleans timestamps and detects gold org badge + quote sou
   assert.equal(quoted.quotedAuthorHandle, "@OpenAI");
   assert.equal(quoted.quotedPostUrl, "https://x.com/OpenAI/status/999888777");
   assert.equal(quoted.quotedIsOfficial, true);
+});
+
+test("extractStructuredTextAndCards separates post text from a quoted Base UI card", () => {
+  const quotedCard = makeEl("div", { role: "link", tabindex: "0" }, "", [
+    makeEl("div", { "data-post-avatar": "true" }),
+    makeEl("div", { dir: "auto" }, "Quoted post text"),
+  ]);
+  const article = makeEl("article", {}, "", [
+    makeEl("div", { dir: "auto" }, "Main post text"),
+    quotedCard,
+  ]);
+
+  assert.deepEqual(
+    hooks.extractStructuredTextAndCards(article, "111222333", "", ""),
+    { mainText: "Main post text", quotedText: "Quoted post text", cardText: "" },
+  );
 });
 
 test("resolveAiTargetUrl cleanly interpolates preset templates and parseOpaqueLuminance ignores transparent alpha", () => {
