@@ -14,8 +14,8 @@
       resolveLanguage: () => "en",
     };
 
-  const SCHEMA_VERSION = "v4.0";
-  const DEFAULT_GEMINI_MODEL = "gemini-decision-1";
+  const SCHEMA_VERSION = "v4.1";
+  const DEFAULT_GEMINI_MODEL = "gemini-decision-2";
   const BATCH_MAX_SIZE = 3;
   const MAX_IMAGES_PER_POST = 2;
   const MAX_BATCH_IMAGES = 6;

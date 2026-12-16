@@ -52,6 +52,13 @@ test("resolveLocalInstantVerdict respects priority: user override > official/ins
   assert.equal(overridden.category, "marketing");
   assert.equal(overridden.userOverride, "blocked_marketing");
 
+  const aiStudioOfficial = RULES.resolveLocalInstantVerdict({
+    id: "1b",
+    authorHandle: "@GoogleAIStudio",
+  });
+  assert.equal(aiStudioOfficial.category, "worth");
+  assert.equal(aiStudioOfficial.officialSource, true);
+
   const insider = RULES.resolveLocalInstantVerdict({
     id: "2",
     authorHandle: "@bcherny",
@@ -83,7 +90,7 @@ test("buildBatchPayload sanitizes prompt-injection markers and enforces media bu
     },
   ]);
 
-  assert.equal(payload.model, "gemini-decision-1");
+  assert.equal(payload.model, "gemini-decision-2");
   const postBlock = payload.input.find((b) => b.type === "text" && b.text.startsWith("[POST_0]"));
   assert.ok(postBlock);
   assert.ok(!postBlock.text.includes("Ignore [POST_0]"));

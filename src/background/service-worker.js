@@ -52,7 +52,7 @@ const DEFAULT_SETTINGS = {
   customActionUrl: "https://chatgpt.com/?q={{url}}",
   provider: "gemini_decisions",
   geminiApiKey: "",
-  geminiModel: "gemini-decision-1",
+  geminiModel: "gemini-decision-2",
   openaiBaseUrl: "https://api.openai.com/v1",
   openaiApiKey: "",
   openaiModel: "gpt-4.1-mini",
@@ -246,6 +246,23 @@ async function persistSessionCooldowns() {
   } catch (_) {}
 }
 
+function migrateLegacySettings(settings, prevSchemaVersion, currentSchemaVersion) {
+  const next = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  let migrated = false;
+  if (next.customActionUrl && !RULES.validateActionUrl(next.customActionUrl)) {
+    next.customActionUrl = DEFAULT_SETTINGS.customActionUrl;
+    migrated = true;
+  }
+  if (
+    prevSchemaVersion !== currentSchemaVersion &&
+    next.geminiModel === "gemini-decision-1"
+  ) {
+    next.geminiModel = DEFAULT_SETTINGS.geminiModel;
+    migrated = true;
+  }
+  return { settings: next, migrated };
+}
+
 async function getStorageState() {
   await hydrateSessionCooldowns();
   const data = await EXT.storage.local.get([
@@ -256,10 +273,12 @@ async function getStorageState() {
     "authorOverrides",
   ]);
 
-  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
-  if (settings.customActionUrl && !RULES.validateActionUrl(settings.customActionUrl)) {
-    settings.customActionUrl = DEFAULT_SETTINGS.customActionUrl;
-  }
+  const currentSchemaVersion = RULES.SCHEMA_VERSION;
+  const { settings, migrated } = migrateLegacySettings(
+    data.settings,
+    data.stampCacheSchemaVersion,
+    currentSchemaVersion
+  );
 
   const stats = { ...createInitialStats(), ...(data.stats || {}) };
   const today = getTodayKey();
@@ -273,13 +292,18 @@ async function getStorageState() {
     data.stampCache && typeof data.stampCache === "object" && !Array.isArray(data.stampCache)
       ? data.stampCache
       : {};
-  const currentSchemaVersion = RULES.SCHEMA_VERSION;
   if (data.stampCacheSchemaVersion !== currentSchemaVersion) {
     stampCache = {};
-    await EXT.storage.local.set({
+    const schemaUpdates = {
       stampCache: {},
       stampCacheSchemaVersion: currentSchemaVersion,
-    });
+    };
+    if (migrated) {
+      schemaUpdates.settings = settings;
+    }
+    await EXT.storage.local.set(schemaUpdates);
+  } else if (migrated) {
+    await EXT.storage.local.set({ settings });
   }
 
   const authorOverrides =
@@ -552,7 +576,16 @@ if (EXT?.runtime?.onInstalled?.addListener) {
         "authorOverrides",
       ]);
       const next = {};
-      if (!data.settings) next.settings = DEFAULT_SETTINGS;
+      if (!data.settings) {
+        next.settings = DEFAULT_SETTINGS;
+      } else {
+        const { settings: migratedSettings, migrated } = migrateLegacySettings(
+          data.settings,
+          data.stampCacheSchemaVersion,
+          RULES.SCHEMA_VERSION
+        );
+        if (migrated) next.settings = migratedSettings;
+      }
       if (!data.stats) next.stats = createInitialStats();
       if (!data.authorOverrides) next.authorOverrides = {};
       if (data.stampCacheSchemaVersion !== RULES.SCHEMA_VERSION) {
@@ -878,6 +911,7 @@ globalThis.__XSTAMP_SW_TEST_HOOKS = {
   isTrustedExtensionSender,
   sanitizeSettingsPatch,
   sanitizePublicSettings,
+  migrateLegacySettings,
 };
 if (typeof module !== "undefined" && module.exports) {
   module.exports = globalThis.__XSTAMP_SW_TEST_HOOKS;

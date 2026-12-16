@@ -29,8 +29,8 @@ X Post Stamper scores posts in small batches as they enter your viewport and sta
 
 ## How it works
 
-### 1. Fast 0-output-token scoring by default (`gemini-decision-1`)
-Instead of waiting for an LLM to stream a paragraph of JSON for every tweet, the default engine calls **Google's Gemini Decisions API (`gemini-decision-1`)**:
+### 1. Fast 0-output-token scoring by default (`gemini-decision-2`)
+Instead of waiting for an LLM to stream a paragraph of JSON for every tweet, the default engine calls **Google's Gemini Decisions API (`gemini-decision-2`)**:
 - `total_output_tokens = 0`: evaluates 6 calibrated signals (`category`, `substance 0-3`, `promo`, `clout-chasing`, `deceptive`, `adult`) in one prefill pass (~300-600ms per batch of 3 posts).
 - Optional image checks pass low-res `pbs.twimg.com/...?name=small` URLs directly (no local image upload). If one post hits a safety `HTTP 400`, the batch splits automatically and retries that post text-only so it never breaks the rest of the batch.
 - Runs on a free Google AI Studio key.
@@ -39,7 +39,7 @@ Instead of waiting for an LLM to stream a paragraph of JSON for every tweet, the
 
 | Provider | Example Model | Key Needed |
 | :--- | :--- | :--- |
-| **Google Gemini Decisions** (default) | `gemini-decision-1` | Free AI Studio key |
+| **Google Gemini Decisions** (default) | `gemini-decision-2` | Free AI Studio key |
 | **OpenAI-Compatible** | `gpt-4.1-mini`, OpenRouter, DeepSeek, Groq | BYOK |
 | **Local Ollama / LM Studio** | `qwen2.5:7b`, `llama3.2` | None (100% local) |
 | **Offline Rules Only** | Local handle allowlist + ad detection | None |

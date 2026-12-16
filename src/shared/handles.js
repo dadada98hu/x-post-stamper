@@ -19,6 +19,7 @@
     // Google / DeepMind / Gemini
     "@google",
     "@googleai",
+    "@googleaistudio",
     "@googledeepmind",
     "@googledevs",
     "@googlecloud",

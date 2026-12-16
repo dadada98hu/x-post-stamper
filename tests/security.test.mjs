@@ -216,3 +216,30 @@ test("sanitizeSettingsPatch enforces HTTPS for remote OpenAI endpoints and rejec
   assert.ok(!redacted.includes("sk-mockSecretToken99999"));
   assert.ok(!redacted.includes("AIzaSyMockKey1234567890123"));
 });
+
+test("migrateLegacySettings upgrades persisted gemini-decision-1 on schema bump without overwriting custom models", () => {
+  const upgraded = SW.migrateLegacySettings(
+    { geminiModel: "gemini-decision-1", geminiApiKey: "test-key" },
+    "v4.0",
+    "v4.1"
+  );
+  assert.equal(upgraded.migrated, true);
+  assert.equal(upgraded.settings.geminiModel, "gemini-decision-2");
+  assert.equal(upgraded.settings.geminiApiKey, "test-key");
+
+  const alreadyCurrent = SW.migrateLegacySettings(
+    { geminiModel: "gemini-decision-1" },
+    "v4.1",
+    "v4.1"
+  );
+  assert.equal(alreadyCurrent.migrated, false);
+  assert.equal(alreadyCurrent.settings.geminiModel, "gemini-decision-1");
+
+  const customModel = SW.migrateLegacySettings(
+    { geminiModel: "gemini-decision-custom" },
+    "v4.0",
+    "v4.1"
+  );
+  assert.equal(customModel.migrated, false);
+  assert.equal(customModel.settings.geminiModel, "gemini-decision-custom");
+});

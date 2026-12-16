@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.3.0 — Upgrade Default Engine to Gemini Decision 2 (2026-12-16)
+
+### Highlights
+- **Default Engine Upgraded to `gemini-decision-2`**: Switched default Gemini Decisions API model from `gemini-decision-1` to `gemini-decision-2` (higher AA Decision Index accuracy, faster latency, stronger 256K context & multimodal judgment, still `0` output tokens and compatible with the free Google AI Studio tier).
+- **Seamless Legacy Migration & Cache Refresh (`v4.1` schema)**: Added automatic settings migration (`migrateLegacySettings`) in `service-worker.js` so existing `v4.0–v4.2` users with persisted `geminiModel: "gemini-decision-1"` seamlessly upgrade to `gemini-decision-2` and refresh stale 1st-gen caches on update without losing API keys or author overrides.
+- **Official Source Directory & 8-Language Localization**: Added `@googleaistudio` to `OFFICIAL_SOURCE_HANDLES` (0-token primary-source fast path) and updated model labels/help strings across all 8 languages (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `de`, `fr`, `es`).
+
 ## v4.2.0 — Safari Web Extension 0-Warning Upgrade, Security Hardening & Adaptive HIG UI (2026-12-16)
 
 Comprehensive upgrade following a two-track audit against Apple Safari Web Extension Developer Documentation, App Store Review Guidelines, macOS/iOS Human Interface Guidelines, Accessibility, and Apple Style Guide.

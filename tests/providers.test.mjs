@@ -62,7 +62,7 @@ test("Gemini Decisions provider splits HTTP 400 batch and retries single post wi
   assert.equal(res.totalOutputTokens, 0);
   assert.equal(res.evaluated[0].verdict.category, "worth");
   assert.equal(res.evaluated[1].verdict.category, "worth");
-  assert.equal(res.evaluated[1].verdict.engineId, "gemini-decision-1-text-retry");
+  assert.equal(res.evaluated[1].verdict.engineId, "gemini-decision-2-text-retry");
   assert.ok(callCount >= 4);
 });
 

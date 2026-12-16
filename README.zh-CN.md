@@ -29,7 +29,7 @@
 
 ## 主要特性
 
-- **默认 0 输出 Token 评分（`gemini-decision-1`）**：调用 Google Gemini Decisions API，不用让模型慢慢吐一大段 JSON，单次 prefill 直接给出 6 个维度概率（分类、0–3 干货度、营销率、蹭热度率、欺诈率、成人内容），用免费 Google AI Studio Key 就能跑；开启看图时只传 Twitter CDN 低清小图链接，不消耗本机上传带宽，单条触发 400 安全拦截会自动拆批改纯文本重试。
+- **默认 0 输出 Token 评分（`gemini-decision-2`）**：调用 Google Gemini Decisions API，不用让模型慢慢吐一大段 JSON，单次 prefill 直接给出 6 个维度概率（分类、0–3 干货度、营销率、蹭热度率、欺诈率、成人内容），用免费 Google AI Studio Key 就能跑；开启看图时只传 Twitter CDN 低清小图链接，不消耗本机上传带宽，单条触发 400 安全拦截会自动拆批改纯文本重试。
 - **支持自由切换模型后端**：除 Gemini Decisions 外，也可直接填任意 OpenAI 兼容接口（OpenAI / OpenRouter / DeepSeek / Groq），或者连本机 Ollama / LM Studio 离线隐私运行，甚至纯开本地规则模式（零 API 请求）。
 - **几个踩坑修出来的细节**：
   - 内置常见工程团队、开源项目名录（[`src/shared/handles.js`](src/shared/handles.js)）与金标认证组织识别，本地 `<5ms` 直接放行不耗额度；
