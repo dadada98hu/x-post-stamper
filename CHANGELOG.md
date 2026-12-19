@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.3.2 — Quoted Base UI Card Fixture & Community Primary-Source Updates (2026-12-19)
+
+### Highlights
+- **Quoted Base UI Card Extraction Coverage (`tests/dom-extraction.test.mjs`)**: Merged the repository's first external community pull request (#6 by `@anushkasingh-commits`), adding regression coverage for quoted Base UI card posts so primary-source metadata and quote links stay intact.
+- **Expanded Offline Primary-Source Directory (`handles.js`)**: Added widely followed open-source engineering accounts (`@astral_sh`, `@bunjavascript`, `@vite_js`, `@typescript`, `@duckdb`, `@sqlite`, `@homebrew`, `@base_ui`) and indie/OSS maintainers (`@sindresorhus`, `@jordibruin`, `@charliermarsh`, `@antfu7`, `@jarredsumner`) to the 0-token local fast path.
+- **Handle Normalization Guard (`tests/decision-rules.test.mjs`)**: Added an automated invariant test ensuring every entry in `OFFICIAL_SOURCE_HANDLES` and `AI_LAB_INSIDER_HANDLES` remains strictly normalized (`^@[a-z0-9_]+$`) for future community PRs.
+
 ## v4.3.1 — Provider-Neutral Positioning, OpenAI GPT-6 Luna Support & Community Standards (2026-12-16)
 
 ### Highlights

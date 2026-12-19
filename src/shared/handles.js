@@ -119,6 +119,14 @@
     "@calcom",
     "@zeddotdev",
     "@ghostty_org",
+    "@astral_sh",
+    "@bunjavascript",
+    "@vite_js",
+    "@typescript",
+    "@duckdb",
+    "@sqlite",
+    "@homebrew",
+    "@base_ui",
     // Apple, graphics, hardware, benchmarks & robotics
     "@apple",
     "@appledeveloper",
@@ -255,6 +263,11 @@
     "@reach_vb",
     "@awnihannun",
     "@mitchellh",
+    "@sindresorhus",
+    "@jordibruin",
+    "@charliermarsh",
+    "@antfu7",
+    "@jarredsumner",
   ]);
 
   const api = {

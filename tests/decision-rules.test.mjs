@@ -59,12 +59,32 @@ test("resolveLocalInstantVerdict respects priority: user override > official/ins
   assert.equal(aiStudioOfficial.category, "worth");
   assert.equal(aiStudioOfficial.officialSource, true);
 
+  const communityOfficial = RULES.resolveLocalInstantVerdict({
+    id: "1c",
+    authorHandle: "@Base_UI",
+  });
+  assert.equal(communityOfficial.category, "worth");
+  assert.equal(communityOfficial.officialSource, true);
+
   const insider = RULES.resolveLocalInstantVerdict({
     id: "2",
     authorHandle: "@bcherny",
   });
   assert.equal(insider.category, "worth");
   assert.equal(insider.subTextKey, "subInsider");
+
+  const ossAuthor = RULES.resolveLocalInstantVerdict({
+    id: "2b",
+    authorHandle: "@SindreSorhus",
+  });
+  assert.equal(ossAuthor.category, "worth");
+  assert.equal(ossAuthor.subTextKey, "subInsider");
+
+  for (const set of [globalThis.__XSTAMP_HANDLES.OFFICIAL_SOURCE_HANDLES, globalThis.__XSTAMP_HANDLES.AI_LAB_INSIDER_HANDLES]) {
+    for (const handle of set) {
+      assert.match(handle, /^@[a-z0-9_]+$/, `Handle must be normalized lowercase: ${handle}`);
+    }
+  }
 
   const ad = RULES.resolveLocalInstantVerdict({
     id: "3",

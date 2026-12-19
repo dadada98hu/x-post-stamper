@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: Extension Version
-      placeholder: "e.g., v4.3.1"
+      placeholder: "e.g., v4.3.2"
     validations:
       required: true
   - type: dropdown
