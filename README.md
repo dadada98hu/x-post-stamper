@@ -11,7 +11,7 @@ Browser extension that tags AI engagement-bait, low-effort quote tweets, and sca
 [![Manifest V3](https://img.shields.io/badge/MV3-Chrome%20%7C%20Edge%20%7C%20Firefox%20%7C%20Safari-0ea5e9?style=flat-square)](#install)
 [![8 Languages](https://img.shields.io/badge/Languages-8-8b5cf6?style=flat-square)](src/shared/i18n.js)
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[Website & Privacy](https://dadada98hu.github.io/x-post-stamper/) · [English](README.md) · [简体中文](README.zh-CN.md)
 
 <br />
 
@@ -26,6 +26,28 @@ Browser extension that tags AI engagement-bait, low-effort quote tweets, and sca
 Scrolling X for engineering updates means wading through the same three patterns all day: "Comment AI and I'll DM you" prompt funnels, empty quote-tweets wrapped around someone else's actual launch post, and crypto phishing replies.
 
 X Post Stamper scores posts in small batches as they enter your viewport and stamps each tweet. Noise fades down to 36% opacity (hover to read normally), while the quoted original post inside a clout-chasing quote tweet stays crisp with a direct jump pill (`Original @author ↗`).
+
+## Install
+
+Download prebuilt ZIPs for Chrome / Edge, Firefox, and Safari from [Releases](https://github.com/dadada98hu/x-post-stamper/releases) (or use the interactive browser guide on the [project website](https://dadada98hu.github.io/x-post-stamper/#install)):
+
+- **Microsoft Edge / Chrome / Brave / Arc**: Unzip `x-post-stamper-v*-chrome.zip`, open `edge://extensions` or `chrome://extensions` → enable **Developer mode** → **Load unpacked** → pick the unzipped folder. Then open extension Settings to pick Offline Rules, local Ollama, OpenAI, or Gemini Decisions.
+- **Firefox**: Unzip `x-post-stamper-v*-firefox.zip`, open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → pick `manifest.json`.
+- **Safari (macOS / iOS / iPadOS)**:
+  ```bash
+  xcrun safari-web-extension-converter dist/safari --project-location ./safari-app --app-name "XPostStamper"
+  ```
+  `dist/safari` ships full Retina icon sizes (`16–512 px`), `optional_host_permissions`, and converts with **0 warnings**. After enabling in **Safari → Settings → Extensions**, grant site access for `x.com` (the popup detects missing site access and prompts directly).
+
+### Build from source
+
+Requires Node.js 20+ (no `npm install` needed, zero third-party runtime packages):
+
+```bash
+git clone https://github.com/dadada98hu/x-post-stamper.git
+cd x-post-stamper
+npm run verify
+```
 
 ## How it works
 
@@ -61,26 +83,6 @@ flowchart LR
   Gemini --> Rules
   Rules --> UI
 ```
-
-## Install
-
-Requires Node.js 20+ (no `npm install` needed, zero third-party runtime packages):
-
-```bash
-git clone https://github.com/dadada98hu/x-post-stamper.git
-cd x-post-stamper
-npm run verify
-```
-
-Or download prebuilt ZIPs for Chrome / Edge, Firefox, and Safari from [Releases](https://github.com/dadada98hu/x-post-stamper/releases).
-
-- **Firefox**: Download `x-post-stamper-v*-firefox.zip` from Releases (or open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → `dist/firefox/manifest.json`).
-- **Microsoft Edge / Chrome / Brave / Arc**: Open `edge://extensions` or `chrome://extensions` → enable **Developer mode** → **Load unpacked** → pick `dist/chrome`. Then open extension Settings to configure OpenAI, local Ollama, Gemini Decisions, or Offline Rules.
-- **Safari (macOS / iOS / iPadOS)**:
-  ```bash
-  xcrun safari-web-extension-converter dist/safari --project-location ./safari-app --app-name "XPostStamper"
-  ```
-  `dist/safari` ships full Retina icon sizes (`16–512 px`), `optional_host_permissions`, and converts with **0 warnings**. After enabling in **Safari → Settings → Extensions**, grant site access for `x.com` (the popup detects missing site access and prompts directly).
 
 ## Permissions & notes
 
