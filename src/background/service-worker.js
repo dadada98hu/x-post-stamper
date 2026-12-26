@@ -114,6 +114,29 @@ function createInitialStats() {
   };
 }
 
+function mergeAuthorOverrides(authorOverrides, incoming, maxOverrides = MAX_AUTHOR_OVERRIDES) {
+  let imported = 0;
+  const touchedHandles = new Set();
+  for (const [rawHandle, entry] of Object.entries(incoming || {})) {
+    const norm = RULES.normalizeHandle(rawHandle);
+    const mode = typeof entry === "string" ? entry : entry?.mode;
+    if (!norm || !VALID_IMPORT_MODES.has(mode)) continue;
+    if (
+      !Object.hasOwn(authorOverrides, norm) &&
+      Object.keys(authorOverrides).length >= maxOverrides
+    ) {
+      continue;
+    }
+    authorOverrides[norm] = {
+      mode,
+      displayName: String(entry?.displayName || "").slice(0, 80),
+      updatedAt: Date.now(),
+    };
+    touchedHandles.add(norm);
+    imported += 1;
+  }
+  return { imported, touchedHandles };
+}
 function computeOverrideCounts(authorOverrides) {
   let trusted = 0;
   let blocked = 0;
@@ -130,14 +153,21 @@ function computeOverrideCounts(authorOverrides) {
 function isTrustedExtensionSender(sender, extApi = EXT) {
   if (!sender || typeof sender !== "object") return false;
   const runtimeId = extApi?.runtime?.id;
-  if (runtimeId && sender.id !== runtimeId) return false;
+  if (runtimeId && sender.id && sender.id !== runtimeId) return false;
   const extOrigin =
     typeof extApi?.runtime?.getURL === "function" ? extApi.runtime.getURL("") : "";
-  if (typeof sender.url === "string" && sender.url.length > 0) {
-    if (extOrigin) {
-      return sender.url.startsWith(extOrigin);
-    }
-    return /^(?:chrome-extension|moz-extension|safari-web-extension):\/\//i.test(sender.url);
+  const senderUrl =
+    typeof sender.url === "string" && sender.url.length > 0
+      ? sender.url
+      : typeof sender.origin === "string" && sender.origin.length > 0
+        ? `${sender.origin.replace(/\/+$/, "")}/`
+        : "";
+  if (extOrigin) {
+    if (senderUrl) return senderUrl.startsWith(extOrigin);
+    return !sender.tab && Boolean(runtimeId && sender.id === runtimeId);
+  }
+  if (senderUrl) {
+    return /^(?:chrome-extension|moz-extension|safari-web-extension):\/\//i.test(senderUrl);
   }
   return !sender.tab;
 }
@@ -377,9 +407,11 @@ function snapshotUpdates(updates) {
 
 function enqueuePersist(updates) {
   const payload = snapshotUpdates(updates);
+  const storageLocal =
+    EXT?.storage?.local || (globalThis.browser || globalThis.chrome)?.storage?.local;
   persistQueue = persistQueue
     .catch(() => {})
-    .then(() => EXT.storage.local.set(payload));
+    .then(() => storageLocal.set(payload));
   return persistQueue;
 }
 
@@ -889,21 +921,11 @@ if (EXT?.runtime?.onMessage?.addListener) {
             sendResponse({ ok: false, error: "Invalid authorOverrides payload" });
             return;
           }
-          let count = 0;
-          const touchedHandles = new Set();
-          for (const [rawHandle, entry] of Object.entries(incoming)) {
-            if (Object.keys(state.authorOverrides).length >= MAX_AUTHOR_OVERRIDES) break;
-            const norm = RULES.normalizeHandle(rawHandle);
-            const mode = typeof entry === "string" ? entry : entry?.mode;
-            if (!norm || !VALID_IMPORT_MODES.has(mode)) continue;
-            state.authorOverrides[norm] = {
-              mode,
-              displayName: String(entry?.displayName || "").slice(0, 80),
-              updatedAt: Date.now(),
-            };
-            touchedHandles.add(norm);
-            count += 1;
-          }
+          const { imported: count, touchedHandles } = mergeAuthorOverrides(
+            state.authorOverrides,
+            incoming,
+            MAX_AUTHOR_OVERRIDES
+          );
           if (touchedHandles.size > 0) {
             for (const [k, v] of Object.entries(state.stampCache)) {
               const cachedHandle = v ? RULES.normalizeHandle(v.authorHandle) : "";
@@ -992,6 +1014,8 @@ globalThis.__XSTAMP_SW_TEST_HOOKS = {
   sanitizePublicSettings,
   migrateLegacySettings,
   handleEvaluateTweets,
+  safePersistState,
+  mergeAuthorOverrides,
   _setTestState: (state) => {
     memState = state;
   },

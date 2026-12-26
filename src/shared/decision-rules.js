@@ -177,10 +177,15 @@
     }
   }
 
+  function hasPathTraversalSegment(rawUrl) {
+    const pathPart = String(rawUrl || "").split(/[?#]/, 1)[0];
+    return /(?:^|\/)(?:\.\.|%2e%2e)(?:\/|$)/i.test(pathPart);
+  }
+
   function normalizeTwitterImageUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
     const rawTrimmed = rawUrl.trim();
-    if (/(?:^|\/)\.\.(?:\/|$)|%2e/i.test(rawTrimmed)) return null;
+    if (hasPathTraversalSegment(rawTrimmed)) return null;
     let parsed;
     try {
       parsed = new URL(rawTrimmed);
@@ -192,7 +197,6 @@
     if (parsed.hostname.toLowerCase() !== "pbs.twimg.com") return null;
 
     const pathname = parsed.pathname || "";
-    if (pathname.includes("..") || /%2e/i.test(pathname)) return null;
     for (const excluded of IMAGE_PATH_EXCLUDES) {
       if (pathname.includes(excluded)) return null;
     }
@@ -249,7 +253,7 @@
   function normalizeTwitterVideoUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
     const rawTrimmed = rawUrl.trim();
-    if (/(?:^|\/)\.\.(?:\/|$)|%2e/i.test(rawTrimmed)) return null;
+    if (hasPathTraversalSegment(rawTrimmed)) return null;
     let parsed;
     try {
       parsed = new URL(rawTrimmed);
@@ -259,7 +263,6 @@
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
     if (parsed.hostname.toLowerCase() !== "video.twimg.com") return null;
     const pathname = parsed.pathname || "";
-    if (pathname.includes("..") || /%2e/i.test(pathname)) return null;
     if (!/\.mp4$/i.test(pathname)) return null;
     const cleanUrl = new URL(`https://video.twimg.com${pathname}${parsed.search || ""}`);
     return {
@@ -863,7 +866,9 @@
   }
 
   function safeClampedNumber(val, min, max, fallback) {
-    if (val === null || val === undefined || val === "") return fallback;
+    if (val === null || val === undefined || val === "" || typeof val === "boolean") {
+      return fallback;
+    }
     const n = Number(val);
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, n));
@@ -1140,6 +1145,7 @@
     normalizeHandle,
     isAiLabInsiderHandle,
     isOfficialSourceHandle,
+    safeClampedNumber,
     sanitizeText,
     validateActionUrl,
     isSafeXPostUrl,

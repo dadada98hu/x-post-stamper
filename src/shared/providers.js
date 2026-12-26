@@ -20,7 +20,20 @@
     "blocklist",
     "image_safety",
     "content_blocked",
+    "sexually_explicit",
+    "spii",
+    "recitation",
   ]);
+  const SAFETY_SIGNAL_RX =
+    /\b(?:safety|prohibited_content|blocklist|image_safety|content_blocked|sexually_explicit|spii|recitation)\b/i;
+  const FATAL_CONFIG_STATUSES = new Set([
+    "FAILED_PRECONDITION",
+    "NOT_FOUND",
+    "PERMISSION_DENIED",
+    "UNAUTHENTICATED",
+  ]);
+  const FATAL_CONFIG_MSG_RX =
+    /api[_ ]key|location is not supported|model[^\n]{0,80}not (?:found|supported)|permission denied/i;
 
   const VALID_CATEGORIES = new Set([
     "worth_reading",
@@ -34,7 +47,9 @@
   // Maps opaque key fingerprints (never raw secrets) -> epoch ms cooldown deadline
   const cooldownUntilByHash = new Map();
 
-  function clamp(val, min, max, fallback) {
+  function clampNumber(val, min, max, fallback) {
+    if (RULES?.safeClampedNumber) return RULES.safeClampedNumber(val, min, max, fallback);
+    if (val === null || val === undefined || val === "" || typeof val === "boolean") return fallback;
     const n = Number(val);
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, n));
@@ -161,12 +176,16 @@
     if (rawHeader === null || rawHeader === undefined) return 0;
     const str = String(rawHeader).trim();
     if (!str) return 0;
-    const numeric = Number(str);
-    if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    // Never let signed or scientific numbers (e.g. "-3000" or "1e307") fall through to Date.parse
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(str)) {
+      const numeric = Number(str);
+      if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+      return Math.min(120, Math.ceil(numeric));
+    }
     const parsedDate = Date.parse(str);
     if (Number.isFinite(parsedDate)) {
       const diffSec = Math.ceil((parsedDate - Date.now()) / 1000);
-      return diffSec > 0 ? diffSec : 0;
+      return diffSec > 0 ? Math.min(120, diffSec) : 0;
     }
     return 0;
   }
@@ -269,16 +288,28 @@
           err.code = "INVALID_RESPONSE";
           throw err;
         }
-        if (
-          !json ||
-          typeof json !== "object" ||
-          !json.answers ||
-          typeof json.answers !== "object" ||
-          Array.isArray(json.answers) ||
-          !Object.keys(json.answers).some((k) =>
+        const hasValidAnswers =
+          json &&
+          typeof json === "object" &&
+          json.answers &&
+          typeof json.answers === "object" &&
+          !Array.isArray(json.answers) &&
+          Object.keys(json.answers).some((k) =>
             /^p\d+_(?:cat|substance|promo|clout|deceptive|adult)$/.test(k)
-          )
-        ) {
+          );
+        if (!hasValidAnswers) {
+          const blockReason = String(
+            json?.promptFeedback?.blockReason ||
+              json?.prompt_feedback?.block_reason ||
+              (json?.filtered ? "content_blocked" : "")
+          ).trim();
+          if (blockReason && (SAFETY_ERROR_CODES.has(blockReason.toLowerCase()) || SAFETY_SIGNAL_RX.test(blockReason))) {
+            const err = new Error(`Gemini Decisions safety block (${blockReason})`);
+            err.status = 400;
+            err.errorCode = blockReason;
+            err.isSafetyBlock = true;
+            throw err;
+          }
           const err = new Error("Gemini Decisions response missing classification answers");
           err.code = "INVALID_RESPONSE";
           throw err;
@@ -299,8 +330,10 @@
       } catch (_) {}
       const rawErrCode = errJson?.error?.code ?? "";
       const rawErrStatus = errJson?.error?.status ?? "";
-      const errCode = String(rawErrCode || rawErrStatus || "").trim();
+      const errCode = String(rawErrStatus || rawErrCode || "").trim();
       const rawErrMsg = errJson?.error?.message || errText || `HTTP ${resp.status}`;
+      const detailsText = errJson?.error?.details ? JSON.stringify(errJson.error.details) : "";
+      const signalCorpus = `${rawErrCode} ${rawErrStatus} ${rawErrMsg} ${detailsText}`;
       const errMsg = redactSecrets(rawErrMsg, keys).slice(0, 240);
 
       if (resp.status === 400) {
@@ -309,7 +342,12 @@
         err.errorCode = errCode;
         err.isSafetyBlock =
           SAFETY_ERROR_CODES.has(String(rawErrCode).toLowerCase()) ||
-          SAFETY_ERROR_CODES.has(String(rawErrStatus).toLowerCase());
+          SAFETY_ERROR_CODES.has(String(rawErrStatus).toLowerCase()) ||
+          SAFETY_SIGNAL_RX.test(signalCorpus);
+        err.isFatalConfig =
+          !err.isSafetyBlock &&
+          (FATAL_CONFIG_STATUSES.has(String(rawErrStatus).toUpperCase()) ||
+            FATAL_CONFIG_MSG_RX.test(signalCorpus));
         throw err;
       }
 
@@ -383,6 +421,22 @@
     return body;
   }
 
+  function isClassificationPayload(candidate) {
+    if (!candidate || typeof candidate !== "object") return false;
+    if (Array.isArray(candidate)) {
+      return candidate.some(
+        (it) =>
+          it &&
+          typeof it === "object" &&
+          !Array.isArray(it) &&
+          (typeof it.category === "string" || "post_id" in it || "substance" in it)
+      );
+    }
+    if (Array.isArray(candidate.results)) return true;
+    if (typeof candidate.category === "string") return true;
+    return false;
+  }
+
   function extractBalancedJson(text) {
     for (let start = 0; start < text.length; start++) {
       const open = text[start];
@@ -412,10 +466,9 @@
           if (depth === 0) {
             try {
               const candidate = JSON.parse(text.slice(start, i + 1));
-              if (candidate && typeof candidate === "object") return candidate;
-            } catch (_) {
-              break;
-            }
+              if (isClassificationPayload(candidate)) return candidate;
+            } catch (_) {}
+            break;
           }
         }
       }
@@ -428,7 +481,7 @@
     if (!text) return null;
     try {
       const direct = JSON.parse(text);
-      if (direct && typeof direct === "object") return direct;
+      if (isClassificationPayload(direct)) return direct;
     } catch (_) {}
     const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
     let fenceMatch;
@@ -436,7 +489,7 @@
       const inner = fenceMatch[1].trim();
       try {
         const parsed = JSON.parse(inner);
-        if (parsed && typeof parsed === "object") return parsed;
+        if (isClassificationPayload(parsed)) return parsed;
       } catch (_) {
         const balanced = extractBalancedJson(inner);
         if (balanced) return balanced;
@@ -459,11 +512,20 @@
     return "";
   }
 
-  function normalizeResultPostId(rawId) {
+  function normalizeResultPostId(rawId, posts = []) {
     if (rawId === null || rawId === undefined) return "";
-    const str = String(rawId).trim().toUpperCase();
-    if (/^POST_\d+$/.test(str)) return str;
-    if (/^\d+$/.test(str)) return `POST_${str}`;
+    const trimmed = String(rawId).trim();
+    if (!trimmed) return "";
+    // Match against actual source post.id first when a model echoes original tweet IDs
+    for (let i = 0; i < posts.length; i++) {
+      if (posts[i]?.id && String(posts[i].id) === trimmed) {
+        return `POST_${i}`;
+      }
+    }
+    const stripped = trimmed.replace(/^[\[#\s]+|[\]\s]+$/g, "").toUpperCase();
+    const postMatch = stripped.match(/^(?:POST|P)[_\-\s]?(\d+)$/);
+    if (postMatch) return `POST_${postMatch[1]}`;
+    if (/^\d+$/.test(stripped)) return `POST_${stripped}`;
     return "";
   }
 
@@ -471,12 +533,12 @@
     const qPrefix = `p${idx}`;
     const rawCat = String(item?.category || "everyday_normal").trim();
     const category = VALID_CATEGORIES.has(rawCat) ? rawCat : "everyday_normal";
-    const confidence = clamp(item?.confidence, 0.1, 0.99, 0.72);
-    const substance = clamp(item?.substance, 0, 3, 1.2);
-    const promo = clamp(item?.promo, 0, 1, category === "marketing_slop" ? 0.78 : 0.12);
-    const clout = clamp(item?.clout, 0, 1, category === "low_value_filler" ? 0.65 : 0.12);
-    const deceptive = clamp(item?.deceptive, 0, 1, category === "deceptive_scam" ? 0.8 : 0.05);
-    const adult = clamp(item?.adult, 0, 1, category === "adult_content" ? 0.9 : 0.02);
+    const confidence = clampNumber(item?.confidence, 0.1, 0.99, 0.72);
+    const substance = clampNumber(item?.substance, 0, 3, 1.2);
+    const promo = clampNumber(item?.promo, 0, 1, category === "marketing_slop" ? 0.78 : 0.12);
+    const clout = clampNumber(item?.clout, 0, 1, category === "low_value_filler" ? 0.65 : 0.12);
+    const deceptive = clampNumber(item?.deceptive, 0, 1, category === "deceptive_scam" ? 0.8 : 0.05);
+    const adult = clampNumber(item?.adult, 0, 1, category === "adult_content" ? 0.9 : 0.02);
 
     const restProb = Math.max(0, 1 - confidence) / 5;
     const probabilities = {
@@ -590,7 +652,7 @@
 
     const byPostId = new Map();
     for (const item of validItems) {
-      const normId = normalizeResultPostId(item.post_id);
+      const normId = normalizeResultPostId(item.post_id, posts);
       if (normId && !byPostId.has(normId)) {
         byPostId.set(normId, item);
       }
@@ -601,10 +663,15 @@
     posts.forEach((_, idx) => {
       const pid = `POST_${idx}`;
       let matched = byPostId.get(pid);
-      if (!matched) {
+      if (!matched && validItems.length === posts.length) {
         const positional = validItems[idx];
-        // Never misalign an item explicitly labeled for a different post_id
-        if (positional && !normalizeResultPostId(positional.post_id)) {
+        const hasRawPostId =
+          positional &&
+          positional.post_id !== undefined &&
+          positional.post_id !== null &&
+          String(positional.post_id).trim() !== "";
+        // Allow positional alignment ONLY when response count matches batch size and item omitted post_id
+        if (positional && !hasRawPostId) {
           matched = positional;
         }
       }
@@ -725,9 +792,10 @@
         engineId: apiRes.engineId,
       };
     } catch (err) {
-      const isInvalidKeyError =
-        /api[_ ]key/i.test(err?.message || "") || /api_key_invalid/i.test(err?.errorCode || "");
-      if (err?.status === 400 && posts.length > 1 && !isInvalidKeyError) {
+      if (err?.isFatalConfig) {
+        throw err;
+      }
+      if (err?.status === 400 && posts.length > 1) {
         const settled = await Promise.allSettled(
           posts.map((singlePost) =>
             evaluatePostsBatch([singlePost], providerConfig, {
@@ -766,7 +834,7 @@
       }
 
       if (err?.status === 400 && posts.length === 1) {
-        if (payloadHasVisuals && !isInvalidKeyError) {
+        if (payloadHasVisuals) {
           return evaluatePostsBatch(posts, providerConfig, {
             ...options,
             allowImages: false,
@@ -865,6 +933,7 @@
     normalizeBaseUrl,
     validateEndpointUrl,
     isLoopbackHost,
+    parseRetryAfterSeconds,
     redactSecrets,
     hashKeyId,
     exportCooldowns,
