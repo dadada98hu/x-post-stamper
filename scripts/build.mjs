@@ -30,13 +30,19 @@ function copyRecursive(srcDir, destDir) {
   }
 }
 
+function stripQueryAndHash(relPath) {
+  return String(relPath || "").split(/[?#]/, 1)[0];
+}
+
 function collectManifestAssetPaths(manifest) {
   const paths = [];
   if (manifest.background?.service_worker) paths.push(manifest.background.service_worker);
   if (Array.isArray(manifest.background?.scripts)) paths.push(...manifest.background.scripts);
   if (manifest.options_ui?.page) paths.push(manifest.options_ui.page);
   if (manifest.action?.default_popup) paths.push(manifest.action.default_popup);
-  if (manifest.action?.default_icon && typeof manifest.action.default_icon === "object") {
+  if (typeof manifest.action?.default_icon === "string") {
+    paths.push(manifest.action.default_icon);
+  } else if (manifest.action?.default_icon && typeof manifest.action.default_icon === "object") {
     paths.push(...Object.values(manifest.action.default_icon));
   }
   if (manifest.icons && typeof manifest.icons === "object") {
@@ -46,16 +52,42 @@ function collectManifestAssetPaths(manifest) {
     if (Array.isArray(cs.js)) paths.push(...cs.js);
     if (Array.isArray(cs.css)) paths.push(...cs.css);
   }
-  return Array.from(new Set(paths));
+  return Array.from(new Set(paths.map(stripQueryAndHash).filter(Boolean)));
+}
+
+function assertExistingFile(resolvedOut, baseDir, relPath, target, sourceLabel) {
+  const cleanRel = stripQueryAndHash(relPath).trim();
+  if (!cleanRel || /^(?:https?:|data:|mailto:|#|chrome:|moz-extension:)/i.test(cleanRel)) return null;
+  const absPath = path.resolve(baseDir, cleanRel);
+  if (!absPath.startsWith(resolvedOut + path.sep) || !fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+    throw new Error(`[build] Missing ${sourceLabel} asset for ${target}: ${relPath}`);
+  }
+  return absPath;
+}
+
+function verifySecondaryReferences(resolvedOut, absPath, target) {
+  const ext = path.extname(absPath).toLowerCase();
+  const baseDir = path.dirname(absPath);
+  if (ext === ".html") {
+    const html = fs.readFileSync(absPath, "utf8");
+    for (const m of html.matchAll(/<(?:script[^>]+src|link[^>]+href)="([^"]+)"/gi)) {
+      assertExistingFile(resolvedOut, baseDir, m[1], target, path.relative(resolvedOut, absPath));
+    }
+  } else if (ext === ".js") {
+    const js = fs.readFileSync(absPath, "utf8");
+    for (const call of js.matchAll(/\bimportScripts\s*\(([\s\S]*?)\)/g)) {
+      for (const arg of call[1].matchAll(/["']([^"']+)["']/g)) {
+        assertExistingFile(resolvedOut, baseDir, arg[1], target, path.relative(resolvedOut, absPath));
+      }
+    }
+  }
 }
 
 function verifyManifestAssets(outDir, manifest, target) {
   const resolvedOut = path.resolve(outDir);
   for (const relPath of collectManifestAssetPaths(manifest)) {
-    const absPath = path.resolve(resolvedOut, relPath);
-    if (!absPath.startsWith(resolvedOut + path.sep) || !fs.existsSync(absPath)) {
-      throw new Error(`[build] Missing manifest asset for ${target}: ${relPath}`);
-    }
+    const absPath = assertExistingFile(resolvedOut, resolvedOut, relPath, target, "manifest");
+    if (absPath) verifySecondaryReferences(resolvedOut, absPath, target);
   }
 }
 

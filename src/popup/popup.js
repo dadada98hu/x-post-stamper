@@ -276,7 +276,11 @@ els.clearCacheBtn.addEventListener("click", async () => {
   if (!EXT?.runtime?.sendMessage) return;
   els.clearCacheBtn.disabled = true;
   try {
-    await EXT.runtime.sendMessage({ type: "CLEAR_CACHE", resetStats: false });
+    const res = await EXT.runtime.sendMessage({ type: "CLEAR_CACHE", resetStats: false });
+    if (!res?.ok) {
+      els.footerNote.textContent = tr("popupLoadError");
+      return;
+    }
     await notifyActiveXTabs({ type: "RESCAN_PAGE" });
     await loadState();
   } catch (_) {
@@ -289,12 +293,19 @@ els.clearCacheBtn.addEventListener("click", async () => {
 els.clearOverridesBtn.addEventListener("click", async () => {
   if (!EXT?.runtime?.sendMessage) return;
   els.clearOverridesBtn.disabled = true;
+  let succeeded = false;
   try {
-    await EXT.runtime.sendMessage({ type: "CLEAR_AUTHOR_OVERRIDES" });
+    const res = await EXT.runtime.sendMessage({ type: "CLEAR_AUTHOR_OVERRIDES" });
+    if (!res?.ok) {
+      els.footerNote.textContent = tr("popupLoadError");
+      return;
+    }
+    succeeded = true;
     await loadState();
   } catch (_) {
     els.footerNote.textContent = tr("popupLoadError");
-    els.clearOverridesBtn.disabled = false;
+  } finally {
+    if (!succeeded) els.clearOverridesBtn.disabled = false;
   }
 });
 

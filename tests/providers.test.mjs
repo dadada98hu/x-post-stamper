@@ -336,15 +336,23 @@ test("Gemini provider rejects malformed or empty HTTP 200 JSON responses instead
   );
 });
 
-test("Gemini provider does not retry text-only when multimodalEnabled is already false", async () => {
+test("Gemini provider handles real Google RPC 400 safety errors, HTTP 200 blockReason, and halts FAILED_PRECONDITION storms", async () => {
   PROVIDERS._resetCooldowns();
+  // 1. Real Google RPC HTTP 400 safety payload with multimodalEnabled=false must fall back in 1 call
   let calls = 0;
-  const mockFetch = async () => {
+  const rpcSafetyFetch = async () => {
     calls += 1;
     return {
       ok: false,
       status: 400,
-      text: async () => JSON.stringify({ error: { code: "safety", message: "Blocked text" } }),
+      text: async () =>
+        JSON.stringify({
+          error: {
+            code: 400,
+            status: "INVALID_ARGUMENT",
+            message: "Request rejected due to PROHIBITED_CONTENT policy.",
+          },
+        }),
     };
   };
 
@@ -358,15 +366,60 @@ test("Gemini provider does not retry text-only when multimodalEnabled is already
       },
     ],
     { provider: "gemini_decisions", geminiApiKey: "test-key-xyz", multimodalEnabled: false },
-    { fetchImpl: mockFetch }
+    { fetchImpl: rpcSafetyFetch }
   );
   assert.equal(calls, 1);
   assert.equal(res.evaluated[0].verdict.engineId, "safety-guard");
+
+  // 2. HTTP 200 promptFeedback.blockReason=SAFETY degrades cleanly to safety-guard instead of INVALID_RESPONSE
+  const http200BlockFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ promptFeedback: { blockReason: "SAFETY" } }),
+  });
+  const blockedRes = await PROVIDERS.evaluatePostsBatch(
+    [{ id: "b200", authorHandle: "@dev", text: "Borderline post" }],
+    { provider: "gemini_decisions", geminiApiKey: "test-key-xyz" },
+    { fetchImpl: http200BlockFetch }
+  );
+  assert.equal(blockedRes.evaluated[0].verdict.engineId, "safety-guard");
+
+  // 3. FAILED_PRECONDITION (unsupported region) on 3-post image batch fails in 1 call, NOT a 7-call storm
+  calls = 0;
+  const regionFailFetch = async () => {
+    calls += 1;
+    return {
+      ok: false,
+      status: 400,
+      text: async () =>
+        JSON.stringify({
+          error: {
+            code: 400,
+            status: "FAILED_PRECONDITION",
+            message: "User location is not supported for the API use.",
+          },
+        }),
+    };
+  };
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [
+          { id: "r1", authorHandle: "@a", text: "P1", imageUrls: ["https://pbs.twimg.com/media/A?format=jpg&name=large"] },
+          { id: "r2", authorHandle: "@b", text: "P2", imageUrls: ["https://pbs.twimg.com/media/B?format=jpg&name=large"] },
+          { id: "r3", authorHandle: "@c", text: "P3", imageUrls: ["https://pbs.twimg.com/media/C?format=jpg&name=large"] },
+        ],
+        { provider: "gemini_decisions", geminiApiKey: "test-key-xyz" },
+        { fetchImpl: regionFailFetch }
+      ),
+    /location is not supported/i
+  );
+  assert.equal(calls, 1, "Fatal config error must not split batch or retry without images");
 });
 
-test("OpenAI provider prevents post_id misalignment, supports array content parts, and rejects truncated JSON", async () => {
-  // 1. Model skips POST_0 and only returns POST_1 -> must NOT assign POST_1 scam verdict to POST_0!
-  const partialMockFetch = async () => ({
+test("OpenAI/Ollama provider handles bracketed [POST_1], skips leading [0] noise, preserves null scam defaults, and rejects partial anonymous output", async () => {
+  // 1. Model emits leading "[0] and [1]", skips POST_0, wraps "[POST_1]" in brackets, and passes null scores
+  const adversarialFetch = async () => ({
     ok: true,
     status: 200,
     json: async () => ({
@@ -375,19 +428,19 @@ test("OpenAI provider prevents post_id misalignment, supports array content part
         {
           message: {
             content: [
-              { type: "text", text: "Here is the classification {note}: " },
+              { type: "text", text: "Classified posts [0] and [1]:\n" },
               {
                 type: "text",
                 text: JSON.stringify([
                   {
-                    post_id: "POST_1",
+                    post_id: "[POST_1]",
                     category: "deceptive_scam",
-                    confidence: 0.94,
-                    substance: 0.1,
-                    promo: 0.8,
-                    clout: 0.2,
-                    deceptive: 0.95,
-                    adult: 0.0,
+                    confidence: null,
+                    substance: null,
+                    promo: null,
+                    clout: null,
+                    deceptive: null,
+                    adult: null,
                   },
                 ]),
               },
@@ -404,13 +457,43 @@ test("OpenAI provider prevents post_id misalignment, supports array content part
       { id: "real_scam", authorHandle: "@scammer", text: "Claim free wallet airdrop!" },
     ],
     { provider: "openai_compatible", openaiApiKey: "sk-test-123", openaiModel: "gpt-6-luna" },
-    { fetchImpl: partialMockFetch }
+    { fetchImpl: adversarialFetch }
   );
   assert.equal(partialRes.evaluated.length, 1);
   assert.equal(partialRes.evaluated[0].id, "real_scam");
   assert.equal(partialRes.evaluated[0].verdict.category, "scam");
+  assert.ok(partialRes.evaluated[0].verdict.deceptiveProb >= 0.75);
 
-  // 2. Truncated/non-JSON model output must throw INVALID_RESPONSE rather than faking neutral
+  // 2. Partial anonymous result (1 item without post_id for a 2-post batch) must NOT misalign to POST_0
+  const partialAnonFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              results: [{ category: "deceptive_scam", confidence: 0.9, deceptive: 0.9 }],
+            }),
+          },
+        },
+      ],
+    }),
+  });
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [
+          { id: "p0", authorHandle: "@u0", text: "Good post" },
+          { id: "p1", authorHandle: "@u1", text: "Bad post" },
+        ],
+        { provider: "ollama" },
+        { fetchImpl: partialAnonFetch }
+      ),
+    (err) => err.code === "INVALID_RESPONSE"
+  );
+
+  // 3. Truncated/non-JSON model output must throw INVALID_RESPONSE rather than faking neutral
   const brokenJsonFetch = async () => ({
     ok: true,
     status: 200,
@@ -429,7 +512,14 @@ test("OpenAI provider prevents post_id misalignment, supports array content part
   );
 });
 
-test("providers parse HTTP-date Retry-After headers, map AbortError to TIMEOUT, and reject unsafe endpoint URLs", async () => {
+test("providers parse HTTP-date Retry-After headers, guard negative/overflow values, map AbortError to TIMEOUT, and reject unsafe endpoint URLs", async () => {
+  assert.equal(PROVIDERS.parseRetryAfterSeconds("-3000"), 0);
+  assert.equal(PROVIDERS.parseRetryAfterSeconds("-5"), 0);
+  assert.equal(PROVIDERS.parseRetryAfterSeconds("0"), 0);
+  assert.equal(PROVIDERS.parseRetryAfterSeconds("1e307"), 120);
+  assert.equal(PROVIDERS.parseRetryAfterSeconds("999"), 120);
+  assert.equal(PROVIDERS.parseRetryAfterSeconds("42"), 42);
+
   PROVIDERS._resetCooldowns();
   const futureDate = new Date(Date.now() + 45_000).toUTCString();
   const date429Fetch = async () => ({

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -244,7 +245,7 @@ test("migrateLegacySettings upgrades persisted gemini-decision-1 on schema bump 
   assert.equal(customModel.settings.geminiModel, "gemini-decision-custom");
 });
 
-test("security hardening: extra blocked URL schemes, strict sender.id check, safe cache keys, and language whitelist", () => {
+test("security hardening: extra blocked URL schemes, Safari-safe sender auth, safe cache keys, and language whitelist", () => {
   for (const dangerous of [
     "jscript:alert(1)",
     "ms-msdt:/id PCWDiagnostic",
@@ -256,12 +257,29 @@ test("security hardening: extra blocked URL schemes, strict sender.id check, saf
     assert.equal(RULES.validateActionUrl(dangerous), null, `Must block ${dangerous}`);
   }
 
-  const fakeExt = {
-    runtime: { id: "ext-abc-123", getURL: (p) => `chrome-extension://ext-abc-123/${p}` },
+  const fakeSafariExt = {
+    runtime: { id: "ext-abc-123", getURL: (p) => `safari-web-extension://ext-abc-123/${p}` },
   };
-  // Missing sender.id must be rejected when runtime.id is known
+  // Safari/WebKit options/popup may omit optional sender.id while providing authentic extension origin URL
   assert.equal(
-    SW.isTrustedExtensionSender({ url: "chrome-extension://ext-abc-123/options/options.html" }, fakeExt),
+    SW.isTrustedExtensionSender(
+      { url: "safari-web-extension://ext-abc-123/options/options.html" },
+      fakeSafariExt
+    ),
+    true
+  );
+  // Empty sender lacking both url and id must still be rejected when extOrigin is known
+  assert.equal(SW.isTrustedExtensionSender({}, fakeSafariExt), false);
+  // Cross-origin URL without sender.id must be rejected
+  assert.equal(
+    SW.isTrustedExtensionSender({ url: "https://x.com/home" }, fakeSafariExt),
+    false
+  );
+  assert.equal(
+    SW.isTrustedExtensionSender(
+      { url: "safari-web-extension://other-ext-999/options/options.html" },
+      fakeSafariExt
+    ),
     false
   );
 
@@ -285,6 +303,53 @@ test("security hardening: extra blocked URL schemes, strict sender.id check, saf
     SW.sanitizeSettingsPatch({ ollamaBaseUrl: "http://localhost:11434/v1?x=1" }).ok,
     false
   );
+});
+
+test("safePersistState halves stampCache to recover from QuotaExceededError and mergeAuthorOverrides updates existing entries at cap", async () => {
+  const bigCache = {};
+  for (let i = 0; i < 140; i++) {
+    bigCache[`id_${i}`] = { category: "neutral", evaluatedAt: i + 1 };
+  }
+  const state = { stampCache: bigCache };
+  let attempts = 0;
+  let savedCount = 0;
+  const origChrome = globalThis.chrome;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        set: async (payload) => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("QuotaExceededError: QUOTA_BYTES exceeded");
+          savedCount = Object.keys(payload.stampCache || {}).length;
+        },
+      },
+    },
+  };
+  try {
+    await SW.safePersistState(state, { stampCache: state.stampCache });
+    assert.equal(attempts, 2);
+    assert.equal(savedCount, 70);
+    assert.equal(Object.keys(state.stampCache).length, 70);
+  } finally {
+    globalThis.chrome = origChrome;
+  }
+
+  // mergeAuthorOverrides at cap still updates existing handle while rejecting brand-new overflow handles
+  const existing = {
+    "@alice": { mode: "trusted", displayName: "Alice", updatedAt: 1 },
+    "@bob": { mode: "adult", displayName: "Bob", updatedAt: 2 },
+  };
+  const res = SW.mergeAuthorOverrides(
+    existing,
+    {
+      "@Alice": { mode: "blocked_marketing" },
+      "@charlie": { mode: "trusted" },
+    },
+    2
+  );
+  assert.equal(res.imported, 1);
+  assert.equal(existing["@alice"].mode, "blocked_marketing");
+  assert.equal("@charlie" in existing, false);
 });
 
 test("service worker discards stale in-flight API verdicts after cache invalidation and ignores prototype post IDs", async () => {
@@ -357,7 +422,10 @@ test("service worker discards stale in-flight API verdicts after cache invalidat
   }
 });
 
-test("built dist targets contain every script, stylesheet, page, and icon referenced by their manifests", () => {
+test("built dist targets contain every script, stylesheet, page, secondary reference, and icon referenced by their manifests", () => {
+  if (!fs.existsSync(path.join(ROOT, "dist", "chrome", "manifest.json"))) {
+    execFileSync(process.execPath, [path.join(ROOT, "scripts", "build.mjs")], { cwd: ROOT });
+  }
   for (const target of ["chrome", "firefox", "safari"]) {
     const outDir = path.join(ROOT, "dist", target);
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"));
@@ -366,15 +434,21 @@ test("built dist targets contain every script, stylesheet, page, and icon refere
       ...(manifest.background?.scripts || []),
       manifest.options_ui?.page,
       manifest.action?.default_popup,
-      ...Object.values(manifest.action?.default_icon || {}),
+      ...(typeof manifest.action?.default_icon === "string"
+        ? [manifest.action.default_icon]
+        : Object.values(manifest.action?.default_icon || {})),
       ...Object.values(manifest.icons || {}),
       ...(manifest.content_scripts || []).flatMap((cs) => [...(cs.js || []), ...(cs.css || [])]),
+      "shared/providers.js",
+      "popup/popup.js",
+      "options/options.js",
     ].filter(Boolean);
     assert.ok(refs.length > 0, `Expected manifest asset refs for ${target}`);
     for (const rel of refs) {
+      const full = path.join(outDir, rel);
       assert.ok(
-        fs.existsSync(path.join(outDir, rel)),
-        `Missing built asset dist/${target}/${rel}`
+        fs.existsSync(full) && fs.statSync(full).isFile(),
+        `Missing built asset file dist/${target}/${rel}`
       );
     }
   }

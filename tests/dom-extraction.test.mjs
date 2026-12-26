@@ -5,9 +5,17 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 // Minimal fake browser globals so content.js exports pure test hooks without real DOM
+const mockIOState = { cb: null, observed: new Set() };
 globalThis.IntersectionObserver = class {
-  observe() {}
-  unobserve() {}
+  constructor(cb) {
+    mockIOState.cb = cb;
+  }
+  observe(el) {
+    mockIOState.observed.add(el);
+  }
+  unobserve(el) {
+    mockIOState.observed.delete(el);
+  }
 };
 globalThis.MutationObserver = class {
   observe() {}
@@ -24,17 +32,34 @@ function makeEl(tag, attrs = {}, text = "", children = []) {
   const el = {
     tagName: tag.toUpperCase(),
     attrs: { ...attrs },
+    dataset: {},
+    style: {},
+    isConnected: true,
     textContent: text,
     innerText: text,
     children,
     parentNode: null,
     classList: {
       set: new Set(String(attrs.class || "").split(/\s+/).filter(Boolean)),
-      add(c) { this.set.add(c); },
-      remove(c) { this.set.delete(c); },
+      add(...cs) { for (const c of cs) this.set.add(c); },
+      remove(...cs) { for (const c of cs) this.set.delete(c); },
       contains(c) { return this.set.has(c); },
     },
     getAttribute(k) { return this.attrs[k] ?? null; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getBoundingClientRect() { return { top: 100, bottom: 260, left: 0, right: 600, width: 600, height: 160 }; },
+    addEventListener() {},
+    appendChild(child) {
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx !== -1) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    },
     closest(sel) {
       let cur = this;
       while (cur) {
@@ -45,6 +70,10 @@ function makeEl(tag, attrs = {}, text = "", children = []) {
     },
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
     querySelectorAll(sel) {
+      if (sel.startsWith(":scope > ")) {
+        const sub = sel.slice(":scope > ".length);
+        return (this.children || []).filter((ch) => matchesSimple(ch, sub));
+      }
       const out = [];
       const walk = (node) => {
         for (const ch of node.children || []) {
@@ -56,6 +85,12 @@ function makeEl(tag, attrs = {}, text = "", children = []) {
       return out;
     },
   };
+  Object.defineProperty(el, "className", {
+    get() { return [...this.classList.set].join(" "); },
+    set(val) {
+      this.classList.set = new Set(String(val || "").split(/\s+/).filter(Boolean));
+    },
+  });
   for (const ch of children) ch.parentNode = el;
   return el;
 }
@@ -70,6 +105,9 @@ function matchesSimple(el, selectorList) {
     if (sel === "a[href]") return el.tagName === "A" && el.getAttribute("href") != null;
     if (sel === 'div[role="link"][tabindex="0"]') {
       return el.tagName === "DIV" && el.getAttribute("role") === "link" && el.getAttribute("tabindex") === "0";
+    }
+    if (sel === 'svg[aria-label]') {
+      return el.tagName === "SVG" && el.getAttribute("aria-label") !== null;
     }
     if (sel === 'img[src*="pbs.twimg.com/profile_images/"]') {
       return el.tagName === "IMG" && String(el.getAttribute("src") || "").includes("pbs.twimg.com/profile_images/");
@@ -245,4 +283,207 @@ test("isArticleRecycledForDifferentPost detects DOM reuse and buildCanonicalPost
     hooks.buildCanonicalPostUrl("../evil?x=1", "98765"),
     "https://x.com/i/status/98765"
   );
+});
+
+test("arbitrary non-official org affiliate badge and Base UI repost socialContext cannot spoof AI lab insider", () => {
+  // 1. Non-official crypto DAO gold-affiliated blue-check account must NOT get isLabInsider
+  const daoAvatar = makeEl("img", { src: "https://pbs.twimg.com/profile_images/99/dao.jpg" }, "");
+  const daoAffiliateLink = makeEl("a", { href: "/RandomCryptoDAO" }, "", [daoAvatar]);
+  const daoMemberName = makeEl("div", { "data-testid": "User-Name" }, "Shiller @shiller_x", [
+    makeEl("a", { href: "/shiller_x" }, "Shiller"),
+    makeEl("svg", { "data-testid": "icon-verified", "aria-label": "Verified account" }, ""),
+    daoAffiliateLink,
+  ]);
+  const daoArticle = makeEl("article", { "data-testid": "tweet" }, "", [daoMemberName]);
+  const daoInfo = hooks.extractAuthorInfo(daoArticle);
+  assert.equal(daoInfo.hasAffiliateBadge, false);
+  assert.equal(daoInfo.isLabInsider, false);
+  assert.equal(daoInfo.isOfficialCandidate, false);
+
+  // 2. Base UI repost by @sama (in socialContext) must extract the actual author, NOT @sama
+  const repostArticle = makeEl("article", {}, "", [
+    makeEl("div", { "data-testid": "socialContext" }, "", [
+      makeEl("a", { href: "/sama" }, "Sam Altman reposted"),
+    ]),
+    makeEl("a", { href: "/random_hype" }, "Random Hype"),
+    makeEl("div", { "data-testid": "tweetText" }, "Check out my giveaway"),
+  ]);
+  const repostInfo = hooks.extractAuthorInfo(repostArticle);
+  assert.equal(repostInfo.authorHandle, "@random_hype");
+  assert.equal(repostInfo.isLabInsider, false);
+  assert.equal(repostInfo.isOfficialCandidate, false);
+
+  // 3. Multilingual Verified Organization aria-label detection (ja / de)
+  for (const label of ["認証済み組織", "Verifizierte Organisation"]) {
+    const orgArt = makeEl("article", { "data-testid": "tweet" }, "", [
+      makeEl("div", { "data-testid": "User-Name" }, "Org @org_hq", [
+        makeEl("a", { href: "/org_hq" }, "Org"),
+        makeEl("svg", { "data-testid": "icon-verified", "aria-label": label }, ""),
+      ]),
+    ]);
+    assert.equal(hooks.extractAuthorInfo(orgArt).isVerifiedOrg, true, `Expected org badge for ${label}`);
+  }
+});
+
+test("isArticleRecycledForDifferentPost detects promoted card ads without /status/ links and author swaps", () => {
+  const promotedCardAd = makeEl("article", { "data-testid": "tweet" }, "", [
+    makeEl("div", { "data-testid": "User-Name" }, "Brand @brand_ads", [
+      makeEl("a", { href: "/brand_ads" }, "Brand"),
+    ]),
+    makeEl("span", { "data-testid": "promotedIndicator" }, "Promoted"),
+  ]);
+  assert.equal(
+    hooks.isArticleRecycledForDifferentPost(promotedCardAd, "111222333", "@builder"),
+    true
+  );
+  assert.equal(
+    hooks.isArticleRecycledForDifferentPost(promotedCardAd, "ad_prevhash", "@other_brand"),
+    true
+  );
+  assert.equal(
+    hooks.isArticleRecycledForDifferentPost(promotedCardAd, "ad_samehash", "@brand_ads"),
+    false
+  );
+});
+
+test("content queue recovers automatically from stale cacheEpoch responses and remounted pending articles", async () => {
+  const q = hooks._queueRuntime;
+  const origDoc = globalThis.document;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origChrome = globalThis.chrome;
+
+  let domArticles = [];
+  globalThis.document = {
+    documentElement: { dataset: {} },
+    getElementsByTagName: (tag) => (tag === "article" ? domArticles : []),
+    createElement: (tag) => makeEl(tag),
+  };
+  globalThis.requestAnimationFrame = (fn) => {
+    fn();
+    return 1;
+  };
+
+  const makeTweetArticle = (id, handle, text) =>
+    makeEl("article", { "data-testid": "tweet" }, "", [
+      makeEl("div", { "data-testid": "User-Name" }, `User ${handle}`, [
+        makeEl("a", { href: `/${handle.replace(/^@/, "")}` }, "User"),
+      ]),
+      makeEl("a", { href: `/${handle.replace(/^@/, "")}/status/${id}` }, "", [makeEl("time", {}, "1m")]),
+      makeEl("div", { "data-testid": "tweetText" }, text),
+    ]);
+
+  try {
+    // --- Scenario A ([P0-1]): in-flight request returns { ok: true, stale: true } after RESCAN ---
+    q.clearCaches();
+    q.setSettings({ enabled: true, hasApiKey: true, dimNegative: true, showPositiveStamp: true });
+    mockIOState.observed.clear();
+
+    const art1 = makeTweetArticle("9001", "@hype_bot", "Comment AI to get 100 prompts!");
+    domArticles = [art1];
+
+    let sendCalls = 0;
+    let releaseFirstCall = null;
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: (msg) => {
+          if (msg.type !== "EVALUATE_TWEETS") return Promise.resolve({ ok: true });
+          sendCalls += 1;
+          if (sendCalls === 1) {
+            return new Promise((resolve) => {
+              releaseFirstCall = resolve;
+            });
+          }
+          return Promise.resolve({
+            ok: true,
+            results: {
+              "9001": {
+                category: "marketing",
+                score: 0.2,
+                isSlop: 0.92,
+                promoProb: 0.9,
+                cloutProb: 0.3,
+                deceptiveProb: 0.05,
+                adultProb: 0,
+              },
+            },
+          });
+        },
+      },
+    };
+
+    q.scanVisibleArticles();
+    assert.equal(mockIOState.observed.has(art1), true);
+    mockIOState.cb([{ isIntersecting: true, target: art1 }]);
+    q.flushPendingQueue();
+    assert.equal(sendCalls, 1);
+    assert.equal(q.isInFlight("9001"), true);
+
+    // Simulate RESCAN_PAGE / cacheInvalidated while request #1 is still in flight
+    q.resetArticleStampState(art1);
+    q.scanVisibleArticles();
+    mockIOState.cb([{ isIntersecting: true, target: art1 }]);
+    assert.equal(mockIOState.observed.has(art1), false);
+
+    // Request #1 resolves as stale -> content.js must requeue and allow request #2 to stamp art1
+    releaseFirstCall({ ok: true, stale: true, results: {} });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(mockIOState.observed.has(art1), true, "Stale article must be re-observed for rescan");
+
+    mockIOState.cb([{ isIntersecting: true, target: art1 }]);
+    q.flushPendingQueue();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sendCalls, 2);
+    assert.equal(q.getStamped(art1)?.verdict?.category, "marketing");
+
+    // --- Scenario B ([P0-2]): queued article detaches and remounts with same post.id ---
+    q.clearCaches();
+    mockIOState.observed.clear();
+    const artOld = makeTweetArticle("7777", "@indie_dev", "Benchmark writeup");
+    const artNew = makeTweetArticle("7777", "@indie_dev", "Benchmark writeup");
+    domArticles = [artOld];
+
+    sendCalls = 0;
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async () => {
+          sendCalls += 1;
+          return {
+            ok: true,
+            results: {
+              "7777": {
+                category: "worth",
+                score: 2.6,
+                isSlop: 0.05,
+                promoProb: 0.02,
+                cloutProb: 0.02,
+                deceptiveProb: 0.01,
+                adultProb: 0,
+              },
+            },
+          };
+        },
+      },
+    };
+
+    q.scanVisibleArticles();
+    mockIOState.cb([{ isIntersecting: true, target: artOld }]);
+    assert.equal(q.getPendingEntry("7777")?.article, artOld);
+
+    // Virtual list unmounts artOld and mounts artNew before pendingMap flushes
+    artOld.isConnected = false;
+    domArticles = [artNew];
+    q.scanVisibleArticles();
+    mockIOState.cb([{ isIntersecting: true, target: artNew }]);
+    assert.equal(q.getPendingEntry("7777")?.article, artNew, "pendingMap must update to remounted live article");
+
+    q.flushPendingQueue();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sendCalls, 1);
+    assert.equal(q.getStamped(artNew)?.verdict?.category, "worth");
+  } finally {
+    q.clearCaches();
+    globalThis.document = origDoc;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.chrome = origChrome;
+  }
 });

@@ -236,7 +236,12 @@ test("sensitivity presets adjust strict vs gentle filtering thresholds", () => {
   assert.equal(gentleV.category, "neutral");
 });
 
-test("classifyDecisionAnswers clamps NaN, Infinity, empty strings, and unknown choices safely", () => {
+test("classifyDecisionAnswers clamps NaN, Infinity, empty strings, booleans, and unknown choices safely", () => {
+  assert.equal(RULES.safeClampedNumber(false, 0, 1, 0.8), 0.8);
+  assert.equal(RULES.safeClampedNumber(true, 0, 1, 0.2), 0.2);
+  assert.equal(RULES.safeClampedNumber(null, 0, 1, 0.72), 0.72);
+  assert.equal(RULES.safeClampedNumber("", 0, 3, 1.2), 1.2);
+
   const malformedAnswers = {
     p0_cat: {
       choice: "injected_unknown_category",
@@ -289,6 +294,14 @@ test("media URL normalizers upgrade video HTTP to HTTPS, strip fragments/credent
   assert.equal(
     RULES.normalizeTwitterVideoUrl("https://video.twimg.com/ext_tw_video/%2e%2e/secret.mp4"),
     null
+  );
+  // Query strings containing single-dot %2E must not be falsely rejected as path traversal
+  assert.deepEqual(
+    RULES.normalizeTwitterVideoUrl("https://video.twimg.com/ext_tw_video/1/vid.mp4?tag=1%2E2"),
+    {
+      uri: "https://video.twimg.com/ext_tw_video/1/vid.mp4?tag=1%2E2",
+      mime_type: "video/mp4",
+    }
   );
 
   // Official and insider handle sets must remain disjoint
