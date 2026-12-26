@@ -1347,13 +1347,18 @@
   }
 
   function t(key, params = {}, langPref = "auto") {
+    const kStr = String(key ?? "");
     const lang = resolveLanguage(langPref);
-    const dict = STRINGS[lang] || STRINGS.en;
-    let template = dict[key] ?? STRINGS.en[key] ?? key;
+    const dict = Object.hasOwn(STRINGS, lang) ? STRINGS[lang] : STRINGS.en;
+    let template = Object.hasOwn(dict, kStr)
+      ? dict[kStr]
+      : Object.hasOwn(STRINGS.en, kStr)
+        ? STRINGS.en[kStr]
+        : kStr;
     if (params && typeof params === "object") {
-      for (const [k, v] of Object.entries(params)) {
-        template = template.replace(new RegExp(`\\{${k}\\}`, "g"), String(v ?? ""));
-      }
+      template = template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, pKey) =>
+        Object.hasOwn(params, pKey) ? String(params[pKey] ?? "") : match
+      );
     }
     return template;
   }

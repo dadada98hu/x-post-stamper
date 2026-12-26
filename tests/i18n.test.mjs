@@ -77,3 +77,16 @@ test("i18n interpolates placeholders cleanly across locales", () => {
     "420 rein / 0 raus"
   );
 });
+
+test("i18n safely preserves $ replacement tokens, avoids double-interpolation, and ignores Object.prototype keys", () => {
+  assert.equal(
+    i18n.t("optionsSaveFailed", { error: "price $& $$ $1" }, "en"),
+    "Save failed: price $& $$ $1"
+  );
+  assert.equal(
+    i18n.t("optionsTestSuccess", { latency: "{detail}", detail: "ok" }, "en"),
+    "Connected ({detail}\u00A0ms · ok)"
+  );
+  assert.equal(i18n.t("toString", {}, "en"), "toString");
+  assert.equal(i18n.t("constructor", {}, "zh-CN"), "constructor");
+});

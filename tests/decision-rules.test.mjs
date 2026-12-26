@@ -235,3 +235,68 @@ test("sensitivity presets adjust strict vs gentle filtering thresholds", () => {
   assert.equal(strictV.category, "marketing");
   assert.equal(gentleV.category, "neutral");
 });
+
+test("classifyDecisionAnswers clamps NaN, Infinity, empty strings, and unknown choices safely", () => {
+  const malformedAnswers = {
+    p0_cat: {
+      choice: "injected_unknown_category",
+      confidence: "NaN",
+      probabilities: { worth_reading: Infinity, marketing_slop: -0.5, deceptive_scam: "bad" },
+    },
+    p0_substance: { score: "", probabilities: { "2": "nope", "3": 2.5 } },
+    p0_promo: { noul: Number.NaN, confidence: "invalid" },
+    p0_clout: { noul: 9.9, confidence: -2 },
+    p0_deceptive: { noul: null },
+    p0_adult: { noul: undefined },
+  };
+
+  const verdict = RULES.classifyDecisionAnswers(malformedAnswers, 0, {
+    id: "600",
+    authorHandle: "@tester",
+    text: "Normal post",
+  });
+
+  assert.equal(verdict.choice, "everyday_normal");
+  assert.ok(Number.isFinite(verdict.score) && verdict.score >= 0 && verdict.score <= 3);
+  assert.ok(Number.isFinite(verdict.isSlop) && verdict.isSlop >= 0 && verdict.isSlop <= 1);
+  assert.ok(Number.isFinite(verdict.promoProb) && verdict.promoProb >= 0 && verdict.promoProb <= 1);
+  assert.ok(Number.isFinite(verdict.cloutProb) && verdict.cloutProb >= 0 && verdict.cloutProb <= 1);
+  assert.ok(Number.isFinite(verdict.deceptiveProb) && verdict.deceptiveProb >= 0 && verdict.deceptiveProb <= 1);
+  assert.equal(RULES.formatVerdictSubText(verdict, "en").includes("NaN"), false);
+});
+
+test("sanitizeText strips control/invisible chars and avoids splitting UTF-16 surrogate pairs", () => {
+  const raw = "hello\u0000\u0007\u2060world " + "🚀".repeat(10);
+  const cleaned = RULES.sanitizeText(raw, 13); // cuts right inside the first surrogate pair (12 chars + 1)
+  assert.equal(cleaned.includes("\u0000"), false);
+  assert.equal(cleaned.includes("\u2060"), false);
+  const lastCode = cleaned.charCodeAt(cleaned.length - 1);
+  assert.equal(lastCode >= 0xd800 && lastCode <= 0xdbff, false, "Must not end with lone high surrogate");
+});
+
+test("media URL normalizers upgrade video HTTP to HTTPS, strip fragments/credentials, and reject traversal", () => {
+  assert.deepEqual(
+    RULES.normalizeTwitterVideoUrl("http://user:pass@video.twimg.com/ext_tw_video/1/vid.mp4?tag=12#frag"),
+    {
+      uri: "https://video.twimg.com/ext_tw_video/1/vid.mp4?tag=12",
+      mime_type: "video/mp4",
+    }
+  );
+  assert.equal(
+    RULES.normalizeTwitterImageUrl("https://pbs.twimg.com/card_img/123/%2e%2e/profile_images/a.jpg"),
+    null
+  );
+  assert.equal(
+    RULES.normalizeTwitterVideoUrl("https://video.twimg.com/ext_tw_video/%2e%2e/secret.mp4"),
+    null
+  );
+
+  // Official and insider handle sets must remain disjoint
+  for (const h of globalThis.__XSTAMP_HANDLES.OFFICIAL_SOURCE_HANDLES) {
+    assert.equal(
+      globalThis.__XSTAMP_HANDLES.AI_LAB_INSIDER_HANDLES.has(h),
+      false,
+      `Duplicate handle across sets: ${h}`
+    );
+  }
+});

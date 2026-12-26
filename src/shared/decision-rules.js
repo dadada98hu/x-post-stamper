@@ -83,6 +83,8 @@
 
   const BLOCKED_ACTION_SCHEMES = new Set([
     "javascript:",
+    "jscript:",
+    "livescript:",
     "data:",
     "vbscript:",
     "file:",
@@ -90,12 +92,28 @@
     "about:",
     "chrome:",
     "chrome-extension:",
+    "chrome-untrusted:",
+    "devtools:",
     "moz-extension:",
+    "resource:",
     "safari-extension:",
     "safari-web-extension:",
     "edge:",
     "view-source:",
     "filesystem:",
+    "jar:",
+    "ms-msdt:",
+    "search-ms:",
+    "shell:",
+  ]);
+
+  const VALID_DECISION_CHOICES = new Set([
+    "worth_reading",
+    "everyday_normal",
+    "adult_content",
+    "low_value_filler",
+    "marketing_slop",
+    "deceptive_scam",
   ]);
 
   const ALLOWED_X_HOSTS = new Set([
@@ -107,14 +125,27 @@
     "mobile.twitter.com",
   ]);
 
+  function safeSliceUtf16(str, maxLen) {
+    if (str.length <= maxLen) return str;
+    let end = maxLen;
+    if (end > 0) {
+      const lastCode = str.charCodeAt(end - 1);
+      if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+        end -= 1;
+      }
+    }
+    return str.slice(0, end);
+  }
+
   function sanitizeText(str, maxLen = 2200) {
     if (!str) return "";
-    return String(str)
-      .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    const cleaned = String(str)
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "")
       .replace(/\[POST_\d+\]/gi, "[POST]")
       .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, maxLen);
+      .trim();
+    return safeSliceUtf16(cleaned, maxLen);
   }
 
   function validateActionUrl(rawUrl) {
@@ -148,9 +179,11 @@
 
   function normalizeTwitterImageUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
+    const rawTrimmed = rawUrl.trim();
+    if (/(?:^|\/)\.\.(?:\/|$)|%2e/i.test(rawTrimmed)) return null;
     let parsed;
     try {
-      parsed = new URL(rawUrl.trim());
+      parsed = new URL(rawTrimmed);
     } catch (_) {
       return null;
     }
@@ -159,6 +192,7 @@
     if (parsed.hostname.toLowerCase() !== "pbs.twimg.com") return null;
 
     const pathname = parsed.pathname || "";
+    if (pathname.includes("..") || /%2e/i.test(pathname)) return null;
     for (const excluded of IMAGE_PATH_EXCLUDES) {
       if (pathname.includes(excluded)) return null;
     }
@@ -214,17 +248,22 @@
 
   function normalizeTwitterVideoUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
+    const rawTrimmed = rawUrl.trim();
+    if (/(?:^|\/)\.\.(?:\/|$)|%2e/i.test(rawTrimmed)) return null;
     let parsed;
     try {
-      parsed = new URL(rawUrl.trim());
+      parsed = new URL(rawTrimmed);
     } catch (_) {
       return null;
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
     if (parsed.hostname.toLowerCase() !== "video.twimg.com") return null;
-    if (!/\.mp4$/i.test(parsed.pathname || "")) return null;
+    const pathname = parsed.pathname || "";
+    if (pathname.includes("..") || /%2e/i.test(pathname)) return null;
+    if (!/\.mp4$/i.test(pathname)) return null;
+    const cleanUrl = new URL(`https://video.twimg.com${pathname}${parsed.search || ""}`);
     return {
-      uri: parsed.toString(),
+      uri: cleanUrl.toString(),
       mime_type: "video/mp4",
     };
   }
@@ -823,6 +862,13 @@
     };
   }
 
+  function safeClampedNumber(val, min, max, fallback) {
+    if (val === null || val === undefined || val === "") return fallback;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
   function classifyDecisionAnswers(answers, idx, post, meta = {}, options = {}) {
     const presetName = options.sensitivity || "balanced";
     const thresholds = SENSITIVITY_PRESETS[presetName] || SENSITIVITY_PRESETS.balanced;
@@ -835,29 +881,34 @@
     const decAns = answers?.[`${qPrefix}_deceptive`] || {};
     const adultAns = answers?.[`${qPrefix}_adult`] || {};
 
-    const choice = catAns.choice || "everyday_normal";
-    const probs = catAns.probabilities || {};
-    const stampConfidence = Number(catAns.confidence || 0);
-    const substance = Number(scoreAns.score ?? 1.2);
-    const scoreProbs = scoreAns.probabilities || {};
-    const pSub0 = Number(scoreProbs["0"] || 0);
-    const pSub1 = Number(scoreProbs["1"] || 0);
-    const pSub2 = Number(scoreProbs["2"] || 0);
-    const pSub3 = Number(scoreProbs["3"] || 0);
+    const rawChoice = String(catAns.choice || "").trim();
+    const choice = VALID_DECISION_CHOICES.has(rawChoice) ? rawChoice : "everyday_normal";
+    const probs = catAns.probabilities && typeof catAns.probabilities === "object" ? catAns.probabilities : {};
+    const stampConfidence = safeClampedNumber(catAns.confidence, 0, 1, 0);
+    const substance = safeClampedNumber(scoreAns.score, 0, 3, 1.2);
+    const scoreProbs = scoreAns.probabilities && typeof scoreAns.probabilities === "object" ? scoreAns.probabilities : {};
+    const pSub0 = safeClampedNumber(scoreProbs["0"], 0, 1, 0);
+    const pSub1 = safeClampedNumber(scoreProbs["1"], 0, 1, 0);
+    const pSub2 = safeClampedNumber(scoreProbs["2"], 0, 1, 0);
+    const pSub3 = safeClampedNumber(scoreProbs["3"], 0, 1, 0);
     const hasScoreProbs = pSub0 + pSub1 + pSub2 + pSub3 > 0;
-    const highSubstanceProb = hasScoreProbs ? pSub2 + pSub3 : substance >= 1.75 ? 0.65 : 0;
-    const lowSubstanceProb = hasScoreProbs ? pSub0 + pSub1 : 1 - highSubstanceProb;
-    const promo = Number(promoAns.noul ?? 0.2);
-    const clout = Number(cloutAns.noul ?? 0.15);
-    const deceptive = Number(decAns.noul ?? 0.1);
+    const highSubstanceProb = hasScoreProbs
+      ? Math.min(1, pSub2 + pSub3)
+      : substance >= 1.75
+        ? 0.65
+        : 0;
+    const lowSubstanceProb = hasScoreProbs ? Math.min(1, pSub0 + pSub1) : 1 - highSubstanceProb;
+    const promo = safeClampedNumber(promoAns.noul, 0, 1, 0.2);
+    const clout = safeClampedNumber(cloutAns.noul, 0, 1, 0.15);
+    const deceptive = safeClampedNumber(decAns.noul, 0, 1, 0.1);
 
-    const worthProb = Number(probs.worth_reading || 0);
-    const normalProb = Number(probs.everyday_normal || 0);
-    const adultChoiceProb = Number(probs.adult_content || 0);
-    const fillerProb = Number(probs.low_value_filler || 0);
-    const marketingProb = Number(probs.marketing_slop || 0);
-    const scamProb = Number(probs.deceptive_scam || 0);
-    const adultNoul = Number(adultAns.noul ?? adultChoiceProb);
+    const worthProb = safeClampedNumber(probs.worth_reading, 0, 1, 0);
+    const normalProb = safeClampedNumber(probs.everyday_normal, 0, 1, 0);
+    const adultChoiceProb = safeClampedNumber(probs.adult_content, 0, 1, 0);
+    const fillerProb = safeClampedNumber(probs.low_value_filler, 0, 1, 0);
+    const marketingProb = safeClampedNumber(probs.marketing_slop, 0, 1, 0);
+    const scamProb = safeClampedNumber(probs.deceptive_scam, 0, 1, 0);
+    const adultNoul = safeClampedNumber(adultAns.noul, 0, 1, adultChoiceProb);
     const adultProb = Math.max(adultChoiceProb, adultNoul);
 
     const postContext = post?.postContext || "timeline_post";
@@ -1042,9 +1093,9 @@
       stampConfidence,
       isSlop,
       slopConfidence: Math.max(
-        Number(promoAns.confidence || 0.5),
-        Number(cloutAns.confidence || 0.5),
-        Number(decAns.confidence || 0.5)
+        safeClampedNumber(promoAns.confidence, 0, 1, 0.5),
+        safeClampedNumber(cloutAns.confidence, 0, 1, 0.5),
+        safeClampedNumber(decAns.confidence, 0, 1, 0.5)
       ),
       score: substance,
       highSubstanceProb,

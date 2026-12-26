@@ -252,3 +252,234 @@ test("buildOpenAIChatRequestBody sets reasoning_effort=none for fast OpenAI mode
   assert.equal("response_format" in ollamaBody, false);
   assert.equal(ollamaBody.temperature, 0);
 });
+
+test("Gemini provider throws on non-safety HTTP 400 (e.g., invalid API key) instead of returning fake safety-guard ok", async () => {
+  PROVIDERS._resetCooldowns();
+  let calls = 0;
+  const mockFetch = async () => {
+    calls += 1;
+    return {
+      ok: false,
+      status: 400,
+      text: async () =>
+        JSON.stringify({
+          error: {
+            code: 400,
+            status: "INVALID_ARGUMENT",
+            message: "API key not valid. Please pass a valid API key.",
+          },
+        }),
+    };
+  };
+
+  await assert.rejects(
+    () =>
+      PROVIDERS.testProviderConnection(
+        { provider: "gemini_decisions", geminiApiKey: "bad-key-12345" },
+        mockFetch
+      ),
+    /API key not valid/i
+  );
+  assert.equal(calls, 1, "Invalid API key must fail immediately without redundant retries");
+
+  // Batch request with invalid key should also fail in 1 call without splitting into per-post calls
+  calls = 0;
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [
+          { id: "a", authorHandle: "@u1", text: "Post 1" },
+          { id: "b", authorHandle: "@u2", text: "Post 2" },
+        ],
+        { provider: "gemini_decisions", geminiApiKey: "bad-key-12345" },
+        { fetchImpl: mockFetch }
+      ),
+    /API key not valid/i
+  );
+  assert.equal(calls, 1);
+});
+
+test("Gemini provider rejects malformed or empty HTTP 200 JSON responses instead of caching fake neutrals", async () => {
+  PROVIDERS._resetCooldowns();
+  const truncatedFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError("Unexpected end of JSON input");
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "g1", authorHandle: "@dev", text: "Benchmark post" }],
+        { provider: "gemini_decisions", geminiApiKey: "test-key-xyz" },
+        { fetchImpl: truncatedFetch }
+      ),
+    (err) => err.code === "INVALID_RESPONSE"
+  );
+
+  const emptyAnswersFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ answers: { unexpected_key: 1 } }),
+  });
+
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "g2", authorHandle: "@dev", text: "Benchmark post" }],
+        { provider: "gemini_decisions", geminiApiKey: "test-key-xyz" },
+        { fetchImpl: emptyAnswersFetch }
+      ),
+    (err) => err.code === "INVALID_RESPONSE"
+  );
+});
+
+test("Gemini provider does not retry text-only when multimodalEnabled is already false", async () => {
+  PROVIDERS._resetCooldowns();
+  let calls = 0;
+  const mockFetch = async () => {
+    calls += 1;
+    return {
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ error: { code: "safety", message: "Blocked text" } }),
+    };
+  };
+
+  const res = await PROVIDERS.evaluatePostsBatch(
+    [
+      {
+        id: "m_off",
+        authorHandle: "@dev",
+        text: "Some post with image URL while multimodal is off",
+        imageUrls: ["https://pbs.twimg.com/media/IMG1?format=jpg&name=large"],
+      },
+    ],
+    { provider: "gemini_decisions", geminiApiKey: "test-key-xyz", multimodalEnabled: false },
+    { fetchImpl: mockFetch }
+  );
+  assert.equal(calls, 1);
+  assert.equal(res.evaluated[0].verdict.engineId, "safety-guard");
+});
+
+test("OpenAI provider prevents post_id misalignment, supports array content parts, and rejects truncated JSON", async () => {
+  // 1. Model skips POST_0 and only returns POST_1 -> must NOT assign POST_1 scam verdict to POST_0!
+  const partialMockFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      usage: { prompt_tokens: 200, completion_tokens: 30 },
+      choices: [
+        {
+          message: {
+            content: [
+              { type: "text", text: "Here is the classification {note}: " },
+              {
+                type: "text",
+                text: JSON.stringify([
+                  {
+                    post_id: "POST_1",
+                    category: "deceptive_scam",
+                    confidence: 0.94,
+                    substance: 0.1,
+                    promo: 0.8,
+                    clout: 0.2,
+                    deceptive: 0.95,
+                    adult: 0.0,
+                  },
+                ]),
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  });
+
+  const partialRes = await PROVIDERS.evaluatePostsBatch(
+    [
+      { id: "real_gem", authorHandle: "@builder", text: "Deep technical write-up" },
+      { id: "real_scam", authorHandle: "@scammer", text: "Claim free wallet airdrop!" },
+    ],
+    { provider: "openai_compatible", openaiApiKey: "sk-test-123", openaiModel: "gpt-6-luna" },
+    { fetchImpl: partialMockFetch }
+  );
+  assert.equal(partialRes.evaluated.length, 1);
+  assert.equal(partialRes.evaluated[0].id, "real_scam");
+  assert.equal(partialRes.evaluated[0].verdict.category, "scam");
+
+  // 2. Truncated/non-JSON model output must throw INVALID_RESPONSE rather than faking neutral
+  const brokenJsonFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      choices: [{ message: { content: '{"results":[{"post_id":"POST_0","category":"worth_' } }],
+    }),
+  });
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "p_broken", authorHandle: "@dev", text: "Hello" }],
+        { provider: "openai_compatible", openaiApiKey: "sk-test-123", openaiModel: "gpt-6-luna" },
+        { fetchImpl: brokenJsonFetch }
+      ),
+    (err) => err.code === "INVALID_RESPONSE"
+  );
+});
+
+test("providers parse HTTP-date Retry-After headers, map AbortError to TIMEOUT, and reject unsafe endpoint URLs", async () => {
+  PROVIDERS._resetCooldowns();
+  const futureDate = new Date(Date.now() + 45_000).toUTCString();
+  const date429Fetch = async () => ({
+    ok: false,
+    status: 429,
+    headers: { get: () => futureDate },
+    text: async () => "Too many requests",
+  });
+
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "d1", authorHandle: "@a", text: "test" }],
+        { provider: "openai_compatible", openaiApiKey: "sk-date-cooldown-test" },
+        { fetchImpl: date429Fetch }
+      ),
+    (err) => err.status === 429
+  );
+  const exported = PROVIDERS.exportCooldowns();
+  const remainingMs = Object.values(exported)[0] - Date.now();
+  assert.ok(remainingMs > 30_000 && remainingMs <= 60_000, `Expected ~45s cooldown, got ${remainingMs}ms`);
+  PROVIDERS._resetCooldowns();
+
+  // AbortError should be translated to TIMEOUT
+  const abortFetch = async () => {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    throw err;
+  };
+  await assert.rejects(
+    () =>
+      PROVIDERS.evaluatePostsBatch(
+        [{ id: "t1", authorHandle: "@a", text: "test" }],
+        { provider: "ollama" },
+        { fetchImpl: abortFetch }
+      ),
+    (err) => err.code === "TIMEOUT"
+  );
+
+  // Endpoint validator rejects embedded credentials and query/hash
+  assert.equal(
+    PROVIDERS.validateEndpointUrl("https://user:pass@api.openai.com/v1", PROVIDERS.DEFAULT_OPENAI_BASE_URL, {
+      requireHttpsForRemote: true,
+    }).ok,
+    false
+  );
+  assert.equal(
+    PROVIDERS.validateEndpointUrl("https://api.openai.com/v1?foo=bar", PROVIDERS.DEFAULT_OPENAI_BASE_URL, {
+      requireHttpsForRemote: true,
+    }).ok,
+    false
+  );
+});

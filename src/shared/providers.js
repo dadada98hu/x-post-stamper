@@ -98,6 +98,9 @@
     const requireHttpsForRemote = Boolean(options.requireHttpsForRemote);
     const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
     const candidate = trimmed || fallbackUrl;
+    if (/[\u0000-\u001F\u007F]/.test(candidate)) {
+      return { ok: false, error: "Invalid API endpoint URL" };
+    }
     let parsed;
     try {
       parsed = new URL(candidate);
@@ -106,6 +109,12 @@
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return { ok: false, error: "API endpoint must use HTTPS (or HTTP for localhost)" };
+    }
+    if (parsed.username || parsed.password) {
+      return { ok: false, error: "API endpoint URL must not include embedded credentials" };
+    }
+    if (parsed.search || parsed.hash) {
+      return { ok: false, error: "API base URL must not include query parameters or hash fragments" };
     }
     if (requireHttpsForRemote && parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
       return {
@@ -148,12 +157,30 @@
     };
   }
 
+  function parseRetryAfterSeconds(rawHeader) {
+    if (rawHeader === null || rawHeader === undefined) return 0;
+    const str = String(rawHeader).trim();
+    if (!str) return 0;
+    const numeric = Number(str);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    const parsedDate = Date.parse(str);
+    if (Number.isFinite(parsedDate)) {
+      const diffSec = Math.ceil((parsedDate - Date.now()) / 1000);
+      return diffSec > 0 ? diffSec : 0;
+    }
+    return 0;
+  }
+
   function markKeyCooldown(key, retryAfterSec = 0) {
+    const now = Date.now();
+    for (const [id, until] of cooldownUntilByHash.entries()) {
+      if (until <= now) cooldownUntilByHash.delete(id);
+    }
     const ms =
       retryAfterSec > 0
         ? Math.min(120000, retryAfterSec * 1000)
         : RATE_LIMIT_COOLDOWN_MS;
-    cooldownUntilByHash.set(hashKeyId(key), Date.now() + ms);
+    cooldownUntilByHash.set(hashKeyId(key), now + ms);
   }
 
   function exportCooldowns() {
@@ -234,7 +261,28 @@
       const latencyMs = Date.now() - t0;
 
       if (resp.ok) {
-        const json = await resp.json();
+        let json;
+        try {
+          json = await resp.json();
+        } catch (_) {
+          const err = new Error("Gemini Decisions returned malformed or truncated JSON");
+          err.code = "INVALID_RESPONSE";
+          throw err;
+        }
+        if (
+          !json ||
+          typeof json !== "object" ||
+          !json.answers ||
+          typeof json.answers !== "object" ||
+          Array.isArray(json.answers) ||
+          !Object.keys(json.answers).some((k) =>
+            /^p\d+_(?:cat|substance|promo|clout|deceptive|adult)$/.test(k)
+          )
+        ) {
+          const err = new Error("Gemini Decisions response missing classification answers");
+          err.code = "INVALID_RESPONSE";
+          throw err;
+        }
         return {
           json,
           latencyMs,
@@ -249,7 +297,9 @@
       try {
         errJson = JSON.parse(errText);
       } catch (_) {}
-      const errCode = errJson?.error?.code || "";
+      const rawErrCode = errJson?.error?.code ?? "";
+      const rawErrStatus = errJson?.error?.status ?? "";
+      const errCode = String(rawErrCode || rawErrStatus || "").trim();
       const rawErrMsg = errJson?.error?.message || errText || `HTTP ${resp.status}`;
       const errMsg = redactSecrets(rawErrMsg, keys).slice(0, 240);
 
@@ -257,12 +307,14 @@
         const err = new Error(`HTTP 400 (${errCode}): ${errMsg}`);
         err.status = 400;
         err.errorCode = errCode;
-        err.isSafetyBlock = SAFETY_ERROR_CODES.has(errCode);
+        err.isSafetyBlock =
+          SAFETY_ERROR_CODES.has(String(rawErrCode).toLowerCase()) ||
+          SAFETY_ERROR_CODES.has(String(rawErrStatus).toLowerCase());
         throw err;
       }
 
       if (resp.status === 429) {
-        const retryHeader = Number(resp.headers?.get?.("retry-after") || 0);
+        const retryHeader = parseRetryAfterSeconds(resp.headers?.get?.("retry-after"));
         markKeyCooldown(key, retryHeader);
       }
 
@@ -331,26 +383,88 @@
     return body;
   }
 
+  function extractBalancedJson(text) {
+    for (let start = 0; start < text.length; start++) {
+      const open = text[start];
+      if (open !== "{" && open !== "[") continue;
+      const close = open === "{" ? "}" : "]";
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === open) {
+          depth += 1;
+        } else if (ch === close) {
+          depth -= 1;
+          if (depth === 0) {
+            try {
+              const candidate = JSON.parse(text.slice(start, i + 1));
+              if (candidate && typeof candidate === "object") return candidate;
+            } catch (_) {
+              break;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function extractJsonObject(rawText) {
     const text = String(rawText || "").trim();
     if (!text) return null;
     try {
-      return JSON.parse(text);
+      const direct = JSON.parse(text);
+      if (direct && typeof direct === "object") return direct;
     } catch (_) {}
-    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenced) {
+    const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+    let fenceMatch;
+    while ((fenceMatch = fenceRegex.exec(text)) !== null) {
+      const inner = fenceMatch[1].trim();
       try {
-        return JSON.parse(fenced[1].trim());
-      } catch (_) {}
+        const parsed = JSON.parse(inner);
+        if (parsed && typeof parsed === "object") return parsed;
+      } catch (_) {
+        const balanced = extractBalancedJson(inner);
+        if (balanced) return balanced;
+      }
     }
-    const first = text.indexOf("{");
-    const last = text.lastIndexOf("}");
-    if (first !== -1 && last > first) {
-      try {
-        return JSON.parse(text.slice(first, last + 1));
-      } catch (_) {}
+    return extractBalancedJson(text);
+  }
+
+  function extractOpenAIMessageText(rawContent) {
+    if (typeof rawContent === "string") return rawContent;
+    if (Array.isArray(rawContent)) {
+      return rawContent
+        .map((part) => {
+          if (typeof part === "string") return part;
+          if (part && typeof part.text === "string") return part.text;
+          return "";
+        })
+        .join("\n");
     }
-    return null;
+    return "";
+  }
+
+  function normalizeResultPostId(rawId) {
+    if (rawId === null || rawId === undefined) return "";
+    const str = String(rawId).trim().toUpperCase();
+    if (/^POST_\d+$/.test(str)) return str;
+    if (/^\d+$/.test(str)) return `POST_${str}`;
+    return "";
   }
 
   function mapStructuredItemToDecisionAnswers(item, idx) {
@@ -440,7 +554,7 @@
 
     if (!resp.ok) {
       if (!isOllama && resp.status === 429) {
-        const retryHeader = Number(resp.headers?.get?.("retry-after") || 0);
+        const retryHeader = parseRetryAfterSeconds(resp.headers?.get?.("retry-after"));
         markKeyCooldown(apiKey, retryHeader);
       }
       const errText = redactSecrets(await resp.text(), apiKey ? [apiKey] : []);
@@ -449,24 +563,66 @@
       throw err;
     }
 
-    const json = await resp.json();
-    const content = json?.choices?.[0]?.message?.content || "";
+    let json;
+    try {
+      json = await resp.json();
+    } catch (_) {
+      const err = new Error(`${isOllama ? "Ollama" : "OpenAI"} returned malformed or truncated JSON`);
+      err.code = "INVALID_RESPONSE";
+      throw err;
+    }
+    const content = extractOpenAIMessageText(json?.choices?.[0]?.message?.content);
     const parsed = extractJsonObject(content);
     const list = Array.isArray(parsed?.results)
       ? parsed.results
       : Array.isArray(parsed)
         ? parsed
-        : [];
+        : parsed && typeof parsed === "object" && typeof parsed.category === "string"
+          ? [parsed]
+          : [];
+
+    const validItems = list.filter((it) => it && typeof it === "object" && !Array.isArray(it));
+    if (validItems.length === 0) {
+      const err = new Error(`${isOllama ? "Ollama" : "OpenAI"} returned invalid or empty classification JSON`);
+      err.code = "INVALID_RESPONSE";
+      throw err;
+    }
+
+    const byPostId = new Map();
+    for (const item of validItems) {
+      const normId = normalizeResultPostId(item.post_id);
+      if (normId && !byPostId.has(normId)) {
+        byPostId.set(normId, item);
+      }
+    }
 
     const answers = {};
+    const matchedIndices = [];
     posts.forEach((_, idx) => {
       const pid = `POST_${idx}`;
-      const matched = list.find((it) => it?.post_id === pid) || list[idx] || {};
-      Object.assign(answers, mapStructuredItemToDecisionAnswers(matched, idx));
+      let matched = byPostId.get(pid);
+      if (!matched) {
+        const positional = validItems[idx];
+        // Never misalign an item explicitly labeled for a different post_id
+        if (positional && !normalizeResultPostId(positional.post_id)) {
+          matched = positional;
+        }
+      }
+      if (matched) {
+        matchedIndices.push(idx);
+        Object.assign(answers, mapStructuredItemToDecisionAnswers(matched, idx));
+      }
     });
+
+    if (matchedIndices.length === 0) {
+      const err = new Error(`${isOllama ? "Ollama" : "OpenAI"} response post_id did not match requested batch`);
+      err.code = "INVALID_RESPONSE";
+      throw err;
+    }
 
     return {
       answers,
+      matchedIndices,
       latencyMs,
       engineId: isOllama ? `ollama:${model}` : `openai:${model}`,
       inputTokens: Number(json?.usage?.prompt_tokens || 0),
@@ -494,27 +650,34 @@
 
     if (kind === "openai_compatible" || kind === "ollama") {
       const apiRes = await callOpenAICompatibleBatch(posts, providerConfig, fetchImpl);
-      const perPostIn = posts.length > 0 ? Math.round(apiRes.inputTokens / posts.length) : 0;
-      const perPostOut = posts.length > 0 ? Math.round(apiRes.outputTokens / posts.length) : 0;
+      const matchedIndices = Array.isArray(apiRes.matchedIndices)
+        ? apiRes.matchedIndices
+        : posts.map((_, idx) => idx);
+      const count = matchedIndices.length || 1;
+      const perPostIn = Math.round(apiRes.inputTokens / count);
+      const perPostOut = Math.round(apiRes.outputTokens / count);
       const now = Date.now();
-      const evaluated = posts.map((post, idx) => ({
-        id: post.id,
-        verdict: RULES.classifyDecisionAnswers(
-          apiRes.answers,
-          idx,
-          post,
-          {
-            authorHandle: RULES.normalizeHandle(post.authorHandle),
-            latencyMs: apiRes.latencyMs,
-            inputTokens: perPostIn,
-            outputTokens: perPostOut,
-            engineId: apiRes.engineId,
-            evaluatedAt: now,
-            ...extraMeta,
-          },
-          { sensitivity }
-        ),
-      }));
+      const evaluated = matchedIndices.map((idx) => {
+        const post = posts[idx];
+        return {
+          id: post.id,
+          verdict: RULES.classifyDecisionAnswers(
+            apiRes.answers,
+            idx,
+            post,
+            {
+              authorHandle: RULES.normalizeHandle(post.authorHandle),
+              latencyMs: apiRes.latencyMs,
+              inputTokens: perPostIn,
+              outputTokens: perPostOut,
+              engineId: apiRes.engineId,
+              evaluatedAt: now,
+              ...extraMeta,
+            },
+            { sensitivity }
+          ),
+        };
+      });
       return {
         evaluated,
         totalInputTokens: apiRes.inputTokens,
@@ -525,10 +688,12 @@
     }
 
     // Default flagship path: Google Gemini Decisions API (0 output tokens + cloud visuals)
+    const effectiveAllowImages = allowImages && providerConfig.multimodalEnabled !== false;
     const payload = RULES.buildBatchPayload(posts, {
-      includeImages: allowImages && providerConfig.multimodalEnabled !== false,
+      includeImages: effectiveAllowImages,
       modelId: providerConfig.geminiModel || RULES.DEFAULT_GEMINI_MODEL,
     });
+    const payloadHasVisuals = payload.input.some((b) => b.type === "image" || b.type === "video");
 
     try {
       const apiRes = await callGeminiDecisions(payload, providerConfig, fetchImpl);
@@ -560,12 +725,14 @@
         engineId: apiRes.engineId,
       };
     } catch (err) {
-      if (err?.status === 400 && posts.length > 1) {
+      const isInvalidKeyError =
+        /api[_ ]key/i.test(err?.message || "") || /api_key_invalid/i.test(err?.errorCode || "");
+      if (err?.status === 400 && posts.length > 1 && !isInvalidKeyError) {
         const settled = await Promise.allSettled(
           posts.map((singlePost) =>
             evaluatePostsBatch([singlePost], providerConfig, {
               ...options,
-              allowImages,
+              allowImages: effectiveAllowImages,
               extraMeta,
             })
           )
@@ -599,52 +766,50 @@
       }
 
       if (err?.status === 400 && posts.length === 1) {
-        const hasVisualBlocks =
-          allowImages &&
-          ((Array.isArray(posts[0].imageUrls) && posts[0].imageUrls.length > 0) ||
-            (Array.isArray(posts[0].videoUrls) && posts[0].videoUrls.length > 0));
-        if (hasVisualBlocks) {
+        if (payloadHasVisuals && !isInvalidKeyError) {
           return evaluatePostsBatch(posts, providerConfig, {
             ...options,
             allowImages: false,
             extraMeta: { ...extraMeta, imageSafetyBlocked: Boolean(err.isSafetyBlock) },
           });
         }
-        if (
-          posts[0].hasSensitiveWarning ||
-          posts[0].hasAdultSignal ||
-          (err.isSafetyBlock && posts[0].hasMedia)
-        ) {
+        if (err.isSafetyBlock) {
+          if (
+            posts[0].hasSensitiveWarning ||
+            posts[0].hasAdultSignal ||
+            posts[0].hasMedia
+          ) {
+            return {
+              evaluated: [
+                {
+                  id: posts[0].id,
+                  verdict: RULES.buildAdultVerdict({
+                    authorHandle: RULES.normalizeHandle(posts[0].authorHandle),
+                    engineId: "safety-adult",
+                  }),
+                },
+              ],
+              totalInputTokens: 0,
+              totalOutputTokens: 0,
+              latencyMs: 0,
+              engineId: "safety-adult",
+            };
+          }
           return {
             evaluated: [
               {
                 id: posts[0].id,
-                verdict: RULES.buildAdultVerdict({
+                verdict: RULES.buildSafetyNeutralVerdict({
                   authorHandle: RULES.normalizeHandle(posts[0].authorHandle),
-                  engineId: "safety-adult",
                 }),
               },
             ],
             totalInputTokens: 0,
             totalOutputTokens: 0,
             latencyMs: 0,
-            engineId: "safety-adult",
+            engineId: "safety-guard",
           };
         }
-        return {
-          evaluated: [
-            {
-              id: posts[0].id,
-              verdict: RULES.buildSafetyNeutralVerdict({
-                authorHandle: RULES.normalizeHandle(posts[0].authorHandle),
-              }),
-            },
-          ],
-          totalInputTokens: 0,
-          totalOutputTokens: 0,
-          latencyMs: 0,
-          engineId: "safety-guard",
-        };
       }
 
       throw err;
