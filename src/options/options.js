@@ -51,6 +51,14 @@ function setStatus(text, tone = "ok") {
         : "status-msg";
 }
 
+const VALID_OVERRIDE_PILL_MODES = new Set([
+  "trusted",
+  "adult",
+  "blocked_marketing",
+  "blocked_scam",
+]);
+const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
 function overrideModeLabel(mode) {
   switch (mode) {
     case "trusted":
@@ -141,7 +149,8 @@ function renderOverridesList(overrides) {
     const strong = document.createElement("strong");
     strong.textContent = handle;
     const pill = document.createElement("span");
-    pill.className = `override-pill override-pill--${mode}`;
+    const safeModeClass = VALID_OVERRIDE_PILL_MODES.has(mode) ? mode : "trusted";
+    pill.className = `override-pill override-pill--${safeModeClass}`;
     pill.textContent = overrideModeLabel(mode);
     meta.appendChild(strong);
     meta.appendChild(pill);
@@ -153,12 +162,20 @@ function renderOverridesList(overrides) {
     removeBtn.setAttribute("aria-label", tr("optionsRemoveHandleAria", { handle }));
     removeBtn.addEventListener("click", async () => {
       if (!EXT?.runtime?.sendMessage) return;
-      const res = await EXT.runtime.sendMessage({
-        type: "SET_AUTHOR_OVERRIDE",
-        handle,
-        mode: "auto",
-      });
-      if (res?.ok) renderOverridesList(res.authorOverrides);
+      removeBtn.disabled = true;
+      try {
+        const res = await EXT.runtime.sendMessage({
+          type: "SET_AUTHOR_OVERRIDE",
+          handle,
+          mode: "auto",
+        });
+        if (res?.ok) renderOverridesList(res.authorOverrides);
+        else setStatus(tr("optionsSaveFailed", { error: res?.error || "Unknown error" }), "error");
+      } catch (err) {
+        setStatus(tr("optionsSaveFailed", { error: err?.message || String(err) }), "error");
+      } finally {
+        removeBtn.disabled = false;
+      }
     });
 
     row.appendChild(meta);
@@ -223,12 +240,21 @@ els.languageSelect.addEventListener("change", () => {
 els.providerSelect.addEventListener("change", syncProviderVisibility);
 els.aiPresetSelect.addEventListener("change", syncCustomUrlVisibility);
 
-async function ensureOriginPermission(rawUrl) {
+function isLoopbackHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+async function ensureOriginPermission(rawUrl, options = {}) {
   if (!EXT?.permissions || !rawUrl) return { ok: true };
   let origin = "";
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: true };
+    if (options.requireHttpsForRemote && u.protocol === "http:" && !isLoopbackHost(u.hostname)) {
+      // Do not prompt for insecure remote HTTP permission; let service worker return validation error.
+      return { ok: true };
+    }
     origin = u.origin;
   } catch (_) {
     return { ok: true };
@@ -254,7 +280,9 @@ async function ensureOriginPermission(rawUrl) {
 async function saveSettings() {
   const settings = collectSettingsFromForm();
   if (settings.provider === "openai_compatible") {
-    const perm = await ensureOriginPermission(settings.openaiBaseUrl);
+    const perm = await ensureOriginPermission(settings.openaiBaseUrl, {
+      requireHttpsForRemote: true,
+    });
     if (!perm.ok) {
       setStatus(perm.error, "error");
       return;
@@ -272,12 +300,16 @@ async function saveSettings() {
     setStatus(tr("optionsSaved"), "ok");
     return;
   }
-  const res = await EXT.runtime.sendMessage({ type: "UPDATE_SETTINGS", settings });
-  if (res?.ok) {
-    applyLocalization();
-    setStatus(tr("optionsSaved"), "ok");
-  } else {
-    setStatus(tr("optionsSaveFailed", { error: res?.error || "Unknown error" }), "error");
+  try {
+    const res = await EXT.runtime.sendMessage({ type: "UPDATE_SETTINGS", settings });
+    if (res?.ok) {
+      applyLocalization();
+      setStatus(tr("optionsSaved"), "ok");
+    } else {
+      setStatus(tr("optionsSaveFailed", { error: res?.error || "Unknown error" }), "error");
+    }
+  } catch (err) {
+    setStatus(tr("optionsSaveFailed", { error: err?.message || String(err) }), "error");
   }
 }
 
@@ -293,7 +325,9 @@ document.addEventListener("keydown", (e) => {
 els.testBtn.addEventListener("click", async () => {
   const settings = collectSettingsFromForm();
   if (settings.provider === "openai_compatible") {
-    const perm = await ensureOriginPermission(settings.openaiBaseUrl);
+    const perm = await ensureOriginPermission(settings.openaiBaseUrl, {
+      requireHttpsForRemote: true,
+    });
     if (!perm.ok) {
       setStatus(perm.error, "error");
       return;
@@ -328,7 +362,7 @@ els.testBtn.addEventListener("click", async () => {
 els.exportBtn.addEventListener("click", () => {
   const payload = {
     exportedAt: new Date().toISOString(),
-    schemaVersion: "v4.0",
+    schemaVersion: "v4.1",
     authorOverrides: latestOverrides,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -336,8 +370,11 @@ els.exportBtn.addEventListener("click", () => {
   const a = document.createElement("a");
   a.href = url;
   a.download = "x-post-stamper-overrides.json";
+  a.style.display = "none";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   setStatus(tr("optionsExported"), "ok");
 });
 
@@ -346,8 +383,21 @@ els.importFile.addEventListener("change", async () => {
   const file = els.importFile.files?.[0];
   if (!file) return;
   try {
+    if (file.size > MAX_IMPORT_BYTES) {
+      setStatus(tr("optionsImportError"), "error");
+      return;
+    }
     const parsed = JSON.parse(await file.text());
-    const overrides = parsed?.authorOverrides || parsed;
+    const overrides =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed.authorOverrides && typeof parsed.authorOverrides === "object"
+          ? parsed.authorOverrides
+          : parsed
+        : null;
+    if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+      setStatus(tr("optionsImportError"), "error");
+      return;
+    }
     const res = await EXT.runtime.sendMessage({
       type: "IMPORT_OVERRIDES",
       authorOverrides: overrides,

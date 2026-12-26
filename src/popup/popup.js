@@ -50,9 +50,9 @@ function tr(key, params) {
 
 function getExtensionVersion() {
   try {
-    return EXT?.runtime?.getManifest?.()?.version || "4.3.0";
+    return EXT?.runtime?.getManifest?.()?.version || "4.3.2";
   } catch (_) {
-    return "4.3.0";
+    return "4.3.2";
   }
 }
 
@@ -177,13 +177,15 @@ function renderState(res) {
 
 async function notifyActiveXTabs(message) {
   if (!EXT?.tabs?.query) return;
-  const tabs = await EXT.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
-  for (const tab of tabs) {
-    if (!tab.id) continue;
-    try {
-      await EXT.tabs.sendMessage(tab.id, message);
-    } catch (_) {}
-  }
+  try {
+    const tabs = await EXT.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
+    for (const tab of tabs) {
+      if (!tab.id) continue;
+      try {
+        await EXT.tabs.sendMessage(tab.id, message);
+      } catch (_) {}
+    }
+  } catch (_) {}
 }
 
 async function loadState() {
@@ -272,16 +274,28 @@ els.rescanBtn.addEventListener("click", async () => {
 
 els.clearCacheBtn.addEventListener("click", async () => {
   if (!EXT?.runtime?.sendMessage) return;
-  await EXT.runtime.sendMessage({ type: "CLEAR_CACHE", resetStats: false });
-  await notifyActiveXTabs({ type: "RESCAN_PAGE" });
-  await loadState();
+  els.clearCacheBtn.disabled = true;
+  try {
+    await EXT.runtime.sendMessage({ type: "CLEAR_CACHE", resetStats: false });
+    await notifyActiveXTabs({ type: "RESCAN_PAGE" });
+    await loadState();
+  } catch (_) {
+    els.footerNote.textContent = tr("popupLoadError");
+  } finally {
+    els.clearCacheBtn.disabled = false;
+  }
 });
 
 els.clearOverridesBtn.addEventListener("click", async () => {
   if (!EXT?.runtime?.sendMessage) return;
   els.clearOverridesBtn.disabled = true;
-  await EXT.runtime.sendMessage({ type: "CLEAR_AUTHOR_OVERRIDES" });
-  await loadState();
+  try {
+    await EXT.runtime.sendMessage({ type: "CLEAR_AUTHOR_OVERRIDES" });
+    await loadState();
+  } catch (_) {
+    els.footerNote.textContent = tr("popupLoadError");
+    els.clearOverridesBtn.disabled = false;
+  }
 });
 
 loadState();
