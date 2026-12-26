@@ -243,3 +243,139 @@ test("migrateLegacySettings upgrades persisted gemini-decision-1 on schema bump 
   assert.equal(customModel.migrated, false);
   assert.equal(customModel.settings.geminiModel, "gemini-decision-custom");
 });
+
+test("security hardening: extra blocked URL schemes, strict sender.id check, safe cache keys, and language whitelist", () => {
+  for (const dangerous of [
+    "jscript:alert(1)",
+    "ms-msdt:/id PCWDiagnostic",
+    "shell:ControlPanelFolder",
+    "devtools://devtools/bundled/inspector.html",
+    "chrome-untrusted://media-app/",
+    "jar:https://example.com/a.jar!/index.html",
+  ]) {
+    assert.equal(RULES.validateActionUrl(dangerous), null, `Must block ${dangerous}`);
+  }
+
+  const fakeExt = {
+    runtime: { id: "ext-abc-123", getURL: (p) => `chrome-extension://ext-abc-123/${p}` },
+  };
+  // Missing sender.id must be rejected when runtime.id is known
+  assert.equal(
+    SW.isTrustedExtensionSender({ url: "chrome-extension://ext-abc-123/options/options.html" }, fakeExt),
+    false
+  );
+
+  // Prototype keys must be rejected as cache keys
+  assert.equal(SW.isSafeCacheKey("__proto__"), false);
+  assert.equal(SW.isSafeCacheKey("constructor"), false);
+  assert.equal(SW.isSafeCacheKey("prototype"), false);
+  assert.equal(SW.isSafeCacheKey("  "), false);
+  assert.equal(SW.isSafeCacheKey("1234567890"), true);
+
+  // Unknown language sanitizes to auto; embedded credentials / query in endpoint rejected
+  const patchedLang = SW.sanitizeSettingsPatch({ language: "xx-INVALID<script>" });
+  assert.equal(patchedLang.ok, true);
+  assert.equal(patchedLang.patch.language, "auto");
+
+  assert.equal(
+    SW.sanitizeSettingsPatch({ openaiBaseUrl: "https://user:secret@api.openai.com/v1" }).ok,
+    false
+  );
+  assert.equal(
+    SW.sanitizeSettingsPatch({ ollamaBaseUrl: "http://localhost:11434/v1?x=1" }).ok,
+    false
+  );
+});
+
+test("service worker discards stale in-flight API verdicts after cache invalidation and ignores prototype post IDs", async () => {
+  const origEvaluate = PROVIDERS.evaluatePostsBatch;
+  const testState = {
+    settings: {
+      enabled: true,
+      stampAdsLocally: true,
+      multimodalEnabled: false,
+      sensitivity: "balanced",
+      provider: "openai_compatible",
+      openaiApiKey: "sk-test-epoch",
+      openaiBaseUrl: "https://api.openai.com/v1",
+      openaiModel: "gpt-6-luna",
+    },
+    stats: {
+      totalScanned: 0,
+      flaggedCount: 0,
+      marketingCount: 0,
+      scamCount: 0,
+      skipCount: 0,
+      worthCount: 0,
+      adultCount: 0,
+      neutralCount: 0,
+      adCount: 0,
+      officialSourceCount: 0,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      todayDate: new Date().toISOString().slice(0, 10),
+      todayScanned: 0,
+      todayFlagged: 0,
+      lastEngineId: "local-only",
+      lastLatencyMs: 0,
+    },
+    stampCache: {},
+    stampCacheSchemaVersion: RULES.SCHEMA_VERSION,
+    authorOverrides: {},
+  };
+
+  SW._setTestState(testState);
+  PROVIDERS.evaluatePostsBatch = async (posts) => {
+    // Simulate CLEAR_CACHE or sensitivity change arriving while API call is in flight
+    SW._bumpCacheEpoch();
+    return {
+      evaluated: posts.map((p) => ({
+        id: p.id,
+        verdict: RULES.buildAdVerdict({ engineId: "openai:gpt-6-luna" }),
+      })),
+      totalInputTokens: 100,
+      totalOutputTokens: 20,
+      latencyMs: 50,
+      engineId: "openai:gpt-6-luna",
+    };
+  };
+
+  try {
+    const res = await SW.handleEvaluateTweets([
+      { id: "__proto__", authorHandle: "@bad", text: "Prototype key attempt" },
+      { id: "constructor", authorHandle: "@bad2", text: "Constructor key attempt" },
+      { id: "tweet_999", authorHandle: "@user", text: "Regular post" },
+    ]);
+    assert.equal(res.ok, true);
+    assert.equal(res.stale, true);
+    assert.deepEqual(res.results, {});
+    assert.equal(Object.keys(testState.stampCache).length, 0);
+    assert.equal(testState.stats.totalScanned, 0);
+  } finally {
+    PROVIDERS.evaluatePostsBatch = origEvaluate;
+    SW._setTestState(null);
+  }
+});
+
+test("built dist targets contain every script, stylesheet, page, and icon referenced by their manifests", () => {
+  for (const target of ["chrome", "firefox", "safari"]) {
+    const outDir = path.join(ROOT, "dist", target);
+    const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"));
+    const refs = [
+      manifest.background?.service_worker,
+      ...(manifest.background?.scripts || []),
+      manifest.options_ui?.page,
+      manifest.action?.default_popup,
+      ...Object.values(manifest.action?.default_icon || {}),
+      ...Object.values(manifest.icons || {}),
+      ...(manifest.content_scripts || []).flatMap((cs) => [...(cs.js || []), ...(cs.css || [])]),
+    ].filter(Boolean);
+    assert.ok(refs.length > 0, `Expected manifest asset refs for ${target}`);
+    for (const rel of refs) {
+      assert.ok(
+        fs.existsSync(path.join(outDir, rel)),
+        `Missing built asset dist/${target}/${rel}`
+      );
+    }
+  }
+});

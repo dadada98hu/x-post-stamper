@@ -28,6 +28,35 @@
     "settings",
     "compose",
   ]);
+  const AD_EXACT_LABELS = new Set([
+    "Ad",
+    "Promoted",
+    "广告",
+    "推广",
+    "廣告",
+    "推廣",
+    "プロモーション",
+    "広告",
+    "광고",
+    "프로모션",
+    "Anzeige",
+    "Gesponsert",
+    "Sponsorisé",
+    "Publicité",
+    "Anuncio",
+    "Promocionado",
+  ]);
+  const SHOW_MORE_LABELS = new Set([
+    "Show more",
+    "Read more",
+    "显示更多",
+    "顯示更多",
+    "さらに表示",
+    "더 보기",
+    "Mehr anzeigen",
+    "Voir plus",
+    "Mostrar más",
+  ]);
 
   const AI_PRESET_TEMPLATES = {
     chatgpt: "https://chatgpt.com/?q={{url}}",
@@ -53,13 +82,16 @@
 
   const pendingMap = new Map();
   const inFlightIds = new Set();
+  const inFlightArticlesById = new Map();
   const stampedElements = new WeakMap();
   const extractedPostCache = new WeakMap();
+  const emptyArticleTextLen = new WeakMap();
   const localVerdictCache = new Map();
   const localSignatureCache = new Map();
 
   let flushTimer = null;
   let mutationTimer = null;
+  let liveRegionTimer = null;
   let activeBatchWorkers = 0;
   let lastScrollTime = 0;
   let activeOverlayEl = null;
@@ -78,8 +110,10 @@
       liveRegionEl.setAttribute("aria-atomic", "true");
       (document.body || document.documentElement)?.appendChild(liveRegionEl);
     }
+    if (liveRegionTimer) clearTimeout(liveRegionTimer);
     liveRegionEl.textContent = "";
-    setTimeout(() => {
+    liveRegionTimer = setTimeout(() => {
+      liveRegionTimer = null;
       if (liveRegionEl) liveRegionEl.textContent = String(text);
     }, 16);
   }
@@ -208,7 +242,7 @@
     return text;
   }
 
-  function detectOfficialAuthorSignals(article, authorRoot, authorHandle, displayName) {
+  function detectOfficialAuthorSignals(article, authorRoot, authorHandle) {
     const scope = authorRoot || article;
     let isVerifiedOrg = false;
     let hasVerifiedBadge = false;
@@ -285,48 +319,30 @@
         const hasOrgAvatarImg = Boolean(
           a.querySelector?.('img[src*="pbs.twimg.com/profile_images/"]')
         );
+        if (!hasOrgAvatarImg) continue;
+        hasAffiliateBadge = true;
         if (RULES?.isOfficialSourceHandle?.(candidateOrg)) {
           affiliatedOrgHandle = candidateOrg;
-          hasAffiliateBadge = true;
           break;
         }
-        if (hasOrgAvatarImg) {
-          hasAffiliateBadge = true;
-          if (!affiliatedOrgHandle) affiliatedOrgHandle = candidateOrg;
-        }
+        if (!affiliatedOrgHandle) affiliatedOrgHandle = candidateOrg;
       }
 
-      if (!hasAffiliateBadge && authorRoot) {
+      if (!hasAffiliateBadge && authorRoot && hasVerifiedBadge) {
         if (authorRoot.querySelector('img[src*="pbs.twimg.com/profile_images/"]')) {
           hasAffiliateBadge = true;
         }
       }
     }
 
-    const cleanHandle = String(authorHandle || "").replace(/^@+/, "").toLowerCase();
     const isKnownOfficial = Boolean(RULES?.isOfficialSourceHandle?.(authorHandle));
     const isKnownInsider = Boolean(RULES?.isAiLabInsiderHandle?.(authorHandle));
-    const hasSpammyHandle = /(?:airdrop|claim|giveaway|crypto|alpha|promo|coupon|bonus|signal|trading|bot\d)/i.test(
-      cleanHandle
-    );
-    const hasOfficialSuffix =
-      /(?:devs?|labs?|research|official|cloud|studio|hq|team|app)$/i.test(cleanHandle) ||
-      /^(?:official|newsfrom|flowby|claude|openai|anthropic|google|deepmind|gemini|qwen|deepseek)/i.test(
-        cleanHandle
-      );
-    const hasLabNameTag = Boolean(
-      hasVerifiedBadge &&
-        /\b(?:OpenAI|Anthropic|DeepMind|xAI|Grok|Claude|Gemini|Qwen|DeepSeek|Cursor)\b/i.test(
-          String(displayName || "")
-        )
-    );
 
-    const isLabInsider = isKnownInsider || hasAffiliateBadge || hasLabNameTag;
-    const isOfficialCandidate =
-      isKnownOfficial ||
-      isVerifiedOrg ||
-      isLabInsider ||
-      Boolean(hasVerifiedBadge && cleanHandle && hasOfficialSuffix && !hasSpammyHandle);
+    // Only trust curated handles, Verified Organizations (gold badge), or genuine
+    // org-affiliated employee badges — never self-edited display names or handle keywords
+    // on paid blue-check accounts.
+    const isLabInsider = isKnownInsider || hasAffiliateBadge;
+    const isOfficialCandidate = isKnownOfficial || isVerifiedOrg || isLabInsider;
 
     return {
       isVerifiedOrg,
@@ -338,7 +354,18 @@
   }
 
   function extractAuthorInfo(article) {
-    const legacyUserNameEl = article.querySelector('[data-testid="User-Name"]');
+    let legacyUserNameEl = null;
+    for (const candidate of article.querySelectorAll('[data-testid="User-Name"]')) {
+      if (
+        candidate.closest?.(
+          'div[role="link"][tabindex="0"], [data-testid="card.wrapper"], .xstamp-wrapper'
+        )
+      ) {
+        continue;
+      }
+      legacyUserNameEl = candidate;
+      break;
+    }
     if (legacyUserNameEl) {
       const rawText = readNodeText(legacyUserNameEl).replace(/\s+/g, " ").trim();
       const handle = extractHandle(legacyUserNameEl);
@@ -355,7 +382,7 @@
       }
       if (!displayName) displayName = cleanDisplayNameText(rawText, handle);
       const author = [displayName, handle].filter(Boolean).join(" ") || "Unknown";
-      const signals = detectOfficialAuthorSignals(article, legacyUserNameEl, handle, displayName);
+      const signals = detectOfficialAuthorSignals(article, legacyUserNameEl, handle);
       return {
         author,
         displayName: displayName || handle || "Unknown",
@@ -382,7 +409,7 @@
 
     const cleanName = cleanDisplayNameText(displayName, authorHandle);
     const author = [cleanName, authorHandle].filter(Boolean).join(" ") || "Unknown";
-    const signals = detectOfficialAuthorSignals(article, null, authorHandle, cleanName);
+    const signals = detectOfficialAuthorSignals(article, null, authorHandle);
     return {
       author,
       displayName: cleanName || authorHandle || "Unknown",
@@ -393,18 +420,17 @@
 
   function detectAdTweet(article) {
     // Intentionally avoid [data-testid="placementTracking"], which also wraps all native videos on X
-    if (article.querySelector('[data-testid="promotedIndicator"]')) return true;
+    for (const promoEl of article.querySelectorAll('[data-testid="promotedIndicator"]')) {
+      if (!promoEl.closest?.('div[role="link"][tabindex="0"], .xstamp-wrapper')) return true;
+    }
     const leaves = article.querySelectorAll("span, div");
     for (const el of leaves) {
       if (el.children.length > 0) continue;
       const txt = (el.textContent || "").trim();
       if (!txt || txt.length > 64) continue;
       const isAdLabel =
-        txt === "Ad" ||
-        txt === "Promoted" ||
-        txt === "广告" ||
-        txt === "推广" ||
-        /^(?:Promoted by\b|由\s*.+\s*推广$)/i.test(txt);
+        AD_EXACT_LABELS.has(txt) ||
+        /^(?:Promoted by\b|由\s*.+\s*(?:推广|推廣)$)/i.test(txt);
       if (!isAdLabel) continue;
       if (
         el.closest?.(
@@ -418,29 +444,41 @@
     return false;
   }
 
-  function extractStatusId(article) {
+  function extractDirectStatusId(article) {
     if (!article) return "";
     const replyAnchor = article.querySelector(
       '[data-engagement-action="reply"] a[href*="in_reply_to="]'
     );
-    if (replyAnchor) {
+    if (replyAnchor && !replyAnchor.closest?.('div[role="link"][tabindex="0"], .xstamp-wrapper')) {
       const m = (replyAnchor.getAttribute("href") || "").match(/in_reply_to=(\d+)/);
       if (m) return m[1];
     }
 
-    const timeEl = article.querySelector("time");
-    const timeLinkEl = timeEl ? timeEl.closest('a[href*="/status/"]') : null;
-    if (timeLinkEl) {
-      const m = (timeLinkEl.getAttribute("href") || "").match(/\/status\/(\d+)/);
-      if (m) return m[1];
+    for (const timeEl of article.querySelectorAll("time")) {
+      if (timeEl.closest?.('div[role="link"][tabindex="0"], [data-testid="card.wrapper"], .xstamp-wrapper')) {
+        continue;
+      }
+      const timeLinkEl = timeEl.closest?.('a[href*="/status/"]');
+      if (timeLinkEl) {
+        const m = (timeLinkEl.getAttribute("href") || "").match(/\/status\/(\d+)/);
+        if (m) return m[1];
+      }
     }
 
     const statusLinks = article.querySelectorAll('a[href*="/status/"]');
     for (const a of statusLinks) {
-      if (a.closest?.('div[role="link"][tabindex="0"], .xstamp-wrapper')) continue;
+      if (a.closest?.('div[role="link"][tabindex="0"], [data-testid="card.wrapper"], .xstamp-wrapper')) {
+        continue;
+      }
       const m = (a.getAttribute("href") || "").match(/\/status\/(\d+)/);
       if (m) return m[1];
     }
+    return "";
+  }
+
+  function extractStatusId(article) {
+    const directId = extractDirectStatusId(article);
+    if (directId) return directId;
 
     const pathname = globalThis.location?.pathname || "";
     const pathMatch = pathname.match(/^\/([A-Za-z0-9_]{1,30})\/status\/(\d+)/i);
@@ -448,8 +486,16 @@
       const pathHandle = pathMatch[1].toLowerCase();
       const focalId = pathMatch[2];
       const info = extractAuthorInfo(article);
-      const artHandle = (info.authorHandle || "").replace(/^@/, "").toLowerCase();
-      const isFirstArticle = queryTweetArticles()[0] === article;
+      const artHandle = (info.authorHandle || "").replace(/^@+/, "").toLowerCase();
+      if (pathHandle !== "i" && artHandle && artHandle !== pathHandle) {
+        return "";
+      }
+      const allTweets = Array.from(queryTweetArticles());
+      const anotherHasFocal = allTweets.some(
+        (other) => other !== article && extractDirectStatusId(other) === focalId
+      );
+      if (anotherHasFocal) return "";
+      const isFirstArticle = allTweets[0] === article;
       if ((pathHandle !== "i" && artHandle && artHandle === pathHandle) || isFirstArticle) {
         return focalId;
       }
@@ -457,27 +503,43 @@
     return "";
   }
 
+  function isArticleRecycledForDifferentPost(article, expectedPostId) {
+    if (!article || !expectedPostId) return false;
+    const currentId = extractDirectStatusId(article);
+    if (!currentId) return false;
+    return currentId !== String(expectedPostId);
+  }
+
   function buildCanonicalPostUrl(handle, statusId) {
-    const cleanHandle = String(handle || "").replace(/^@/, "").trim();
-    return `https://x.com/${cleanHandle || "i"}/status/${statusId}`;
+    const rawHandle = String(handle || "").replace(/^@+/, "").trim();
+    const cleanHandle = /^[A-Za-z0-9_]{1,30}$/.test(rawHandle) ? rawHandle : "i";
+    const cleanId = String(statusId || "").replace(/[^\d]/g, "");
+    return `https://x.com/${cleanHandle}/status/${cleanId}`;
   }
 
   function extractPostUrl(article, id, authorHandle) {
     const hasNumericId = Boolean(id && /^\d+$/.test(String(id)));
-    const statusRegex = /\/([A-Za-z0-9_]+)\/status\/(\d+)/;
+    const statusRegex = /\/([A-Za-z0-9_]{1,30})\/status\/(\d+)/;
 
-    const timeEl = article.querySelector("time");
-    const timeLinkEl = timeEl ? timeEl.closest('a[href*="/status/"]') : null;
-    if (timeLinkEl) {
-      const m = (timeLinkEl.getAttribute("href") || "").match(statusRegex);
-      if (m && (!hasNumericId || m[2] === String(id))) {
-        return buildCanonicalPostUrl(m[1], m[2]);
+    for (const timeEl of article.querySelectorAll("time")) {
+      if (timeEl.closest?.('div[role="link"][tabindex="0"], [data-testid="card.wrapper"], .xstamp-wrapper')) {
+        continue;
+      }
+      const timeLinkEl = timeEl.closest?.('a[href*="/status/"]');
+      if (timeLinkEl) {
+        const m = (timeLinkEl.getAttribute("href") || "").match(statusRegex);
+        if (m && (!hasNumericId || m[2] === String(id))) {
+          return buildCanonicalPostUrl(m[1], m[2]);
+        }
       }
     }
 
     const statusLinks = article.querySelectorAll('a[href*="/status/"]');
     let firstMatched = null;
     for (const a of statusLinks) {
+      if (a.closest?.('div[role="link"][tabindex="0"], [data-testid="card.wrapper"], .xstamp-wrapper')) {
+        continue;
+      }
       const m = (a.getAttribute("href") || "").match(statusRegex);
       if (!m) continue;
       if (hasNumericId && m[2] === String(id)) {
@@ -661,17 +723,20 @@
   }
 
   function detectTruncatedLongPost(article) {
-    if (
-      article.querySelector(
-        '[data-testid="tweet-text-show-more-link"], [data-testid="longformRichTextComponent"], [data-testid="twitterArticleReadView"], [data-testid="twitter-article-title"]'
-      )
-    ) {
+    const longFormSelectors =
+      '[data-testid="tweet-text-show-more-link"], [data-testid="longformRichTextComponent"], [data-testid="twitterArticleReadView"], [data-testid="twitter-article-title"]';
+    for (const el of article.querySelectorAll(longFormSelectors)) {
+      if (el.closest?.('.xstamp-wrapper, div[role="link"][tabindex="0"], [data-testid="card.wrapper"]')) {
+        continue;
+      }
       return true;
     }
     for (const el of article.querySelectorAll('a, button, [role="button"], span')) {
       const txt = (el.textContent || "").trim();
-      if (txt !== "Show more" && txt !== "显示更多" && txt !== "Read more") continue;
-      if (el.closest?.(".xstamp-wrapper")) continue;
+      if (!SHOW_MORE_LABELS.has(txt)) continue;
+      if (el.closest?.('.xstamp-wrapper, div[role="link"][tabindex="0"], [data-testid="card.wrapper"]')) {
+        continue;
+      }
       return true;
     }
     return false;
@@ -845,7 +910,7 @@
       hasSensitiveWarning = true;
     } else if (article?.querySelectorAll) {
       const warningRegex =
-        /Content warning:\s*(?:Adult content|Nudity|Sexual|Sensitive|Graphic)|内容警告[：:]\s*(?:成人内容|裸露|色情|敏感)|(?:This media may contain sensitive material|此媒体可能包含敏感内容)/i;
+        /Content warning:\s*(?:Adult content|Nudity|Sexual|Sensitive|Graphic)|(?:内容警告|內容警告)[：:]\s*(?:成人内容|成人內容|裸露|色情|敏感)|(?:This media may contain sensitive material|此媒体可能包含敏感内容|此媒體可能包含敏感內容)/i;
       for (const el of article.querySelectorAll("span, div")) {
         if (el.children && el.children.length > 0) continue;
         const txt = (el.textContent || "").trim();
@@ -871,10 +936,12 @@
     article.classList.remove("xstamp-dimmed");
     if (currentSettings.neverDimAdult !== false) {
       article.classList.add("xstamp-adult");
+    } else {
+      article.classList.remove("xstamp-adult");
     }
     if (!currentSettings.autoUnmaskAdult) return;
 
-    const revealBtnRegex = /^(?:Show|View|显示|查看|Show media|显示媒体)$/i;
+    const revealBtnRegex = /^(?:Show|View|显示|查看|顯示|檢視|表示|보기|Show media|显示媒体|顯示媒體|メディアを表示|미디어 보기)$/i;
     for (const container of article.querySelectorAll('[data-testid="sensitiveMediaWarning"]')) {
       for (const btn of container.querySelectorAll('button, [role="button"]')) {
         const txt = (btn.textContent || "").trim();
@@ -1054,16 +1121,27 @@
   }
 
   function resolveAiTargetUrl(canonicalUrl) {
+    const safeCanonical = String(canonicalUrl || "").trim();
     const preset = currentSettings.aiDestinationPreset || "chatgpt";
     const template =
       preset === "custom"
         ? String(currentSettings.customActionUrl || "").trim()
         : AI_PRESET_TEMPLATES[preset] || AI_PRESET_TEMPLATES.chatgpt;
-    if (!template) return canonicalUrl;
+    if (!template) {
+      if (!safeCanonical) return null;
+      return RULES?.isSafeXPostUrl
+        ? RULES.isSafeXPostUrl(safeCanonical)
+          ? safeCanonical
+          : null
+        : RULES?.validateActionUrl
+          ? RULES.validateActionUrl(safeCanonical)
+          : safeCanonical;
+    }
     const validTemplate = RULES?.validateActionUrl ? RULES.validateActionUrl(template) : template;
     if (!validTemplate) return null;
+    const encoded = encodeURIComponent(safeCanonical);
     const resolved = validTemplate.includes("{{url}}")
-      ? validTemplate.replace(/\{\{url\}\}/g, encodeURIComponent(canonicalUrl))
+      ? validTemplate.replace(/\{\{url\}\}/g, () => encoded)
       : validTemplate;
     return RULES?.validateActionUrl ? RULES.validateActionUrl(resolved) : resolved;
   }
@@ -1121,7 +1199,15 @@
   function openQuotedSource(article, post) {
     const beforeHref = globalThis.location?.href || "";
     let navigated = false;
-    const quoteCard = article?.querySelector?.('.xstamp-quote-source, div[role="link"][tabindex="0"]');
+    let quoteCard = article?.querySelector?.(".xstamp-quote-source") || null;
+    if (!quoteCard && article?.querySelectorAll) {
+      for (const candidate of article.querySelectorAll('div[role="link"][tabindex="0"]')) {
+        if (candidate !== article && !candidate.closest?.('[data-testid="card.wrapper"]')) {
+          quoteCard = candidate;
+          break;
+        }
+      }
+    }
     if (quoteCard && quoteCard !== article && !quoteCard.closest?.('[data-testid="card.wrapper"]')) {
       const clickTarget =
         quoteCard.querySelector?.('[data-testid="tweetText"]') ||
@@ -1378,16 +1464,40 @@
     if (normHandle) {
       if (mode === "auto") delete currentOverrides[normHandle];
       else currentOverrides[normHandle] = { mode, displayName: cleanName, updatedAt: Date.now() };
+      for (const [k, v] of localVerdictCache.entries()) {
+        if (normalizeAuthorHandle(v?.authorHandle) === normHandle) {
+          localVerdictCache.delete(k);
+        }
+      }
+      for (const [sig, v] of localSignatureCache.entries()) {
+        if (normalizeAuthorHandle(v?.authorHandle) === normHandle || sig.startsWith(`${normHandle}::`)) {
+          localSignatureCache.delete(sig);
+        }
+      }
     }
     if (post?.id) localVerdictCache.delete(post.id);
     const postSig = buildPostSignature(post);
     if (postSig) localSignatureCache.delete(postSig);
 
     if (mode === "auto") {
-      stampedElements.delete(article);
-      extractedPostCache.delete(article);
-      article.querySelector(":scope > .xstamp-wrapper")?.remove();
-      article.classList.remove("xstamp-dimmed", "xstamp-adult");
+      const articlesToReset = [article];
+      if (normHandle) {
+        for (const a of queryTweetArticles()) {
+          if (a === article) continue;
+          const rec = stampedElements.get(a);
+          if (rec && normalizeAuthorHandle(rec.post?.authorHandle) === normHandle) {
+            articlesToReset.push(a);
+          }
+        }
+      }
+      for (const a of articlesToReset) {
+        resetArticleStampState(a);
+      }
+    } else if (!normHandle && RULES?.buildAuthorOverrideVerdict) {
+      const singleVerdict = RULES.buildAuthorOverrideVerdict(mode, { authorHandle: "" });
+      if (singleVerdict && article.isConnected) {
+        applyVerdictToArticle(article, post, singleVerdict);
+      }
     }
     refreshAllRenderedStamps();
 
@@ -1407,6 +1517,7 @@
 
     if (mode === "auto" && post?.id && article.isConnected) {
       await evaluateSinglePost(article, post, true);
+      if (normHandle) scanVisibleArticles();
     }
   }
 
@@ -1650,8 +1761,28 @@
     });
   }
 
+  function resetArticleStampState(article) {
+    if (!article) return;
+    if (article.dataset) {
+      delete article.dataset.xstampObserved;
+      delete article.dataset.xstampPostId;
+    }
+    stampedElements.delete(article);
+    extractedPostCache.delete(article);
+    emptyArticleTextLen.delete(article);
+    article.querySelector?.(":scope > .xstamp-wrapper")?.remove?.();
+    removePendingBadge(article);
+    article.classList?.remove?.("xstamp-dimmed", "xstamp-adult");
+    for (const q of article.querySelectorAll?.(".xstamp-quote-source") || []) {
+      q.classList?.remove?.("xstamp-quote-source");
+    }
+  }
+
   function applyVerdictToArticle(article, post, baseVerdict, precomputedSafeRight = null) {
     removePendingBadge(article);
+    if (!article || article.isConnected === false || isArticleRecycledForDifferentPost(article, post?.id)) {
+      return;
+    }
     article.querySelector(":scope > .xstamp-wrapper")?.remove();
 
     const normHandle = normalizeAuthorHandle(post?.authorHandle);
@@ -1786,7 +1917,7 @@
           );
           for (let j = 0; j < slice.length; j++) {
             const item = slice[j];
-            if (item.article.isConnected) {
+            if (item.article.isConnected && !isArticleRecycledForDifferentPost(item.article, item.post?.id)) {
               applyVerdictToArticle(item.article, item.post, item.verdict, safeRights[j]);
             }
           }
@@ -1865,6 +1996,21 @@
     return res;
   }
 
+  function resolveLiveArticleForPost(origArticle, postId) {
+    if (origArticle?.isConnected && !isArticleRecycledForDifferentPost(origArticle, postId)) {
+      return origArticle;
+    }
+    const replacement = inFlightArticlesById.get(postId);
+    if (
+      replacement?.isConnected &&
+      !stampedElements.has(replacement) &&
+      !isArticleRecycledForDifferentPost(replacement, postId)
+    ) {
+      return replacement;
+    }
+    return null;
+  }
+
   async function evaluateSinglePost(article, post, forceRefresh = false) {
     if (!post?.id || inFlightIds.has(post.id)) return;
     inFlightIds.add(post.id);
@@ -1872,15 +2018,17 @@
     try {
       const res = await requestTweetEvaluation([post], forceRefresh);
       const verdict = res?.ok ? res.results?.[post.id] : null;
-      if (verdict && article.isConnected) {
-        await applyVerdictBatch([{ article, post, verdict }]);
-      } else {
+      const targetArticle = resolveLiveArticleForPost(article, post.id);
+      if (verdict && targetArticle) {
+        await applyVerdictBatch([{ article: targetArticle, post, verdict }]);
+      } else if (article.isConnected) {
         removePendingBadge(article);
       }
     } catch (_) {
       if (article.isConnected) removePendingBadge(article);
     } finally {
       inFlightIds.delete(post.id);
+      inFlightArticlesById.delete(post.id);
     }
   }
 
@@ -1892,8 +2040,12 @@
         const item = articleLookup.get(post.id);
         if (!item) continue;
         const verdict = res?.ok ? res.results?.[post.id] : null;
-        if (verdict) toRender.push({ article: item.article, post, verdict });
-        else removePendingBadge(item.article);
+        const targetArticle = resolveLiveArticleForPost(item.article, post.id);
+        if (verdict && targetArticle) {
+          toRender.push({ article: targetArticle, post, verdict });
+        } else if (item.article?.isConnected) {
+          removePendingBadge(item.article);
+        }
       }
       if (toRender.length > 0) await applyVerdictBatch(toRender);
     } catch (_) {
@@ -1902,7 +2054,10 @@
         if (item?.article?.isConnected) removePendingBadge(item.article);
       }
     } finally {
-      for (const post of posts) inFlightIds.delete(post.id);
+      for (const post of posts) {
+        inFlightIds.delete(post.id);
+        inFlightArticlesById.delete(post.id);
+      }
       activeBatchWorkers = Math.max(0, activeBatchWorkers - 1);
       if (pendingMap.size > 0 && currentSettings.enabled) {
         scheduleFlush(pendingMap.size >= BATCH_MAX_SIZE);
@@ -1919,6 +2074,18 @@
       pendingMap.clear();
       return;
     }
+
+    // Evict detached or recycled DOM articles immediately to avoid memory retention during fast scroll
+    for (const [id, item] of pendingMap.entries()) {
+      if (
+        !item?.article?.isConnected ||
+        stampedElements.has(item.article) ||
+        isArticleRecycledForDifferentPost(item.article, id)
+      ) {
+        pendingMap.delete(id);
+      }
+    }
+    if (pendingMap.size === 0) return;
 
     while (activeBatchWorkers < MAX_CONCURRENT_BATCHES && pendingMap.size > 0) {
       const posts = [];
@@ -1992,7 +2159,20 @@
         if (stampedElements.has(article)) continue;
         const post = extractedPostCache.get(article) || extractPostData(article);
         extractedPostCache.delete(article);
-        if (!post || inFlightIds.has(post.id) || pendingMap.has(post.id)) continue;
+        if (!post) {
+          // Skeleton / hydrating article had no extractable content yet; allow MutationObserver retry
+          if (article.dataset) {
+            delete article.dataset.xstampObserved;
+            delete article.dataset.xstampPostId;
+          }
+          emptyArticleTextLen.set(article, (article.textContent || "").length);
+          continue;
+        }
+        if (inFlightIds.has(post.id)) {
+          inFlightArticlesById.set(post.id, article);
+          continue;
+        }
+        if (pendingMap.has(post.id)) continue;
 
         const instant = tryResolveInstantVerdict(post);
         if (instant) {
@@ -2027,22 +2207,46 @@
   function scanVisibleArticles() {
     if (!currentSettings.enabled) return;
     syncXPageTheme();
-    const articles = queryTweetArticles(true);
+    const allArticles = queryTweetArticles(false);
     const instantItems = [];
-    for (const article of articles) {
-      if (article.dataset.xstampObserved === "1") continue;
-      article.dataset.xstampObserved = "1";
-      if (!stampedElements.has(article)) {
-        const post = extractPostData(article);
-        if (post) {
-          const instant = tryResolveInstantVerdict(post);
-          if (instant) {
-            instantItems.push({ article, post, verdict: instant });
-            continue;
-          }
-          extractedPostCache.set(article, post);
+    for (const article of allArticles) {
+      const existingRecord = stampedElements.get(article);
+      if (existingRecord) {
+        if (isArticleRecycledForDifferentPost(article, existingRecord.id)) {
+          resetArticleStampState(article);
+        } else {
+          continue;
         }
+      } else if (article.dataset.xstampObserved === "1") {
+        const observedId = article.dataset.xstampPostId;
+        if (observedId && isArticleRecycledForDifferentPost(article, observedId)) {
+          resetArticleStampState(article);
+        } else {
+          continue;
+        }
+      } else if (emptyArticleTextLen.has(article)) {
+        const prevLen = emptyArticleTextLen.get(article);
+        const curLen = (article.textContent || "").length;
+        if (curLen === prevLen && !extractDirectStatusId(article)) {
+          continue;
+        }
+        emptyArticleTextLen.delete(article);
       }
+
+      const post = extractPostData(article);
+      if (!post) {
+        emptyArticleTextLen.set(article, (article.textContent || "").length);
+        continue;
+      }
+
+      article.dataset.xstampObserved = "1";
+      article.dataset.xstampPostId = post.id;
+      const instant = tryResolveInstantVerdict(post);
+      if (instant) {
+        instantItems.push({ article, post, verdict: instant });
+        continue;
+      }
+      extractedPostCache.set(article, post);
       intersectionObserver.observe(article);
     }
     if (instantItems.length > 0) {
@@ -2106,7 +2310,16 @@
   });
 
   if (typeof globalThis.addEventListener === "function") {
-    globalThis.addEventListener("scroll", () => { lastScrollTime = Date.now(); }, { passive: true });
+    globalThis.addEventListener(
+      "scroll",
+      () => {
+        lastScrollTime = Date.now();
+        if (activeOverlayEl && activeTriggerEl && !activeTriggerEl.isConnected) {
+          closeActiveOverlay(false);
+        }
+      },
+      { passive: true }
+    );
   }
 
   if (typeof globalThis.document?.addEventListener === "function") {
@@ -2129,17 +2342,43 @@
         return;
       }
       if (message.type === "SETTINGS_UPDATED" && message.settings) {
+        const prevEnabled = currentSettings.enabled;
         const prevHasKey = currentSettings.hasApiKey;
         currentSettings = { ...currentSettings, ...message.settings };
-        refreshAllRenderedStamps();
-        if (currentSettings.enabled) {
-          if (!prevHasKey && currentSettings.hasApiKey) {
-            for (const article of queryTweetArticles()) {
-              if (!stampedElements.has(article)) delete article.dataset.xstampObserved;
+        if (!currentSettings.enabled) {
+          closeActiveOverlay(false);
+          pendingMap.clear();
+          inFlightArticlesById.clear();
+          for (const article of queryTweetArticles()) {
+            removePendingBadge(article);
+            article.querySelector(":scope > .xstamp-wrapper")?.remove();
+            article.classList.remove("xstamp-dimmed", "xstamp-adult");
+            for (const q of article.querySelectorAll(".xstamp-quote-source")) {
+              q.classList.remove("xstamp-quote-source");
             }
           }
-          scanVisibleArticles();
+          sendResponse({ ok: true });
+          return;
         }
+        if (message.cacheInvalidated) {
+          closeActiveOverlay(false);
+          pendingMap.clear();
+          localVerdictCache.clear();
+          localSignatureCache.clear();
+          for (const article of queryTweetArticles()) {
+            resetArticleStampState(article);
+          }
+          scanVisibleArticles();
+          sendResponse({ ok: true });
+          return;
+        }
+        refreshAllRenderedStamps();
+        if ((!prevEnabled && currentSettings.enabled) || (!prevHasKey && currentSettings.hasApiKey)) {
+          for (const article of queryTweetArticles()) {
+            if (!stampedElements.has(article)) delete article.dataset.xstampObserved;
+          }
+        }
+        scanVisibleArticles();
         sendResponse({ ok: true });
         return;
       }
@@ -2157,8 +2396,7 @@
           const hadOverride = Boolean((h && prevOverrides[h]) || record.verdict?.userOverride);
           const hasOverrideNow = Boolean(h && currentOverrides[h]);
           if (hadOverride && !hasOverrideNow) {
-            stampedElements.delete(article);
-            delete article.dataset.xstampObserved;
+            resetArticleStampState(article);
             toRescan.push(article);
           }
         }
@@ -2169,16 +2407,13 @@
       }
       if (message.type === "RESCAN_PAGE") {
         closeActiveOverlay();
+        pendingMap.clear();
+        inFlightArticlesById.clear();
         localVerdictCache.clear();
         localSignatureCache.clear();
         const articles = queryTweetArticles();
         for (const article of articles) {
-          delete article.dataset.xstampObserved;
-          stampedElements.delete(article);
-          extractedPostCache.delete(article);
-          article.querySelector(":scope > .xstamp-wrapper")?.remove();
-          removePendingBadge(article);
-          article.classList.remove("xstamp-dimmed", "xstamp-adult");
+          resetArticleStampState(article);
         }
         scanVisibleArticles();
         sendResponse({ ok: true, count: articles.length });
@@ -2214,7 +2449,11 @@
   globalThis.__XSTAMP_CONTENT_TEST_HOOKS = {
     extractAuthorInfo,
     detectAdTweet,
+    detectTruncatedLongPost,
     extractStatusId,
+    isArticleRecycledForDifferentPost,
+    buildCanonicalPostUrl,
+    extractPostUrl,
     extractQuotedSourceInfo,
     extractStructuredTextAndCards,
     extractEngagementSignals,

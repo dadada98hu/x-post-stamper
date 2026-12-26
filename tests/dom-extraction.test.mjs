@@ -71,6 +71,9 @@ function matchesSimple(el, selectorList) {
     if (sel === 'div[role="link"][tabindex="0"]') {
       return el.tagName === "DIV" && el.getAttribute("role") === "link" && el.getAttribute("tabindex") === "0";
     }
+    if (sel === 'img[src*="pbs.twimg.com/profile_images/"]') {
+      return el.tagName === "IMG" && String(el.getAttribute("src") || "").includes("pbs.twimg.com/profile_images/");
+    }
     if (sel === 'div[dir="auto"]') return el.tagName === "DIV" && el.getAttribute("dir") === "auto";
     if (sel === "[data-post-avatar]") return el.getAttribute("data-post-avatar") !== null;
     const tid = sel.match(/^\[data-testid="([^"]+)"\]$/);
@@ -154,4 +157,92 @@ test("resolveAiTargetUrl cleanly interpolates preset templates and parseOpaqueLu
   assert.equal(hooks.parseOpaqueLuminance("rgba(0, 0, 0, 0.02)"), null);
   assert.ok(hooks.parseOpaqueLuminance("rgb(255, 255, 255)") > 200);
   assert.ok(hooks.parseOpaqueLuminance("rgb(21, 32, 43)") < 50);
+});
+
+test("paid blue-check impersonator cannot spoof lab insider or official candidate via display name or handle keywords", () => {
+  const impersonatorName = makeEl("div", { "data-testid": "User-Name" }, "OpenAI News @claude_tips_hq", [
+    makeEl("a", { href: "/claude_tips_hq" }, "OpenAI News"),
+    makeEl("svg", { "data-testid": "icon-verified", "aria-label": "Verified account" }, ""),
+  ]);
+  const impersonatorArticle = makeEl("article", { "data-testid": "tweet" }, "", [impersonatorName]);
+  const fakeInfo = hooks.extractAuthorInfo(impersonatorArticle);
+  assert.equal(fakeInfo.authorHandle, "@claude_tips_hq");
+  assert.equal(fakeInfo.isVerifiedOrg, false);
+  assert.equal(fakeInfo.isLabInsider, false);
+  assert.equal(fakeInfo.isOfficialCandidate, false);
+
+  // Genuine org-affiliated employee badge with org profile_images square avatar IS recognized
+  const affiliateImg = makeEl("img", { src: "https://pbs.twimg.com/profile_images/123/openai.jpg" }, "");
+  const affiliateLink = makeEl("a", { href: "/OpenAI" }, "", [affiliateImg]);
+  const employeeName = makeEl("div", { "data-testid": "User-Name" }, "Alice @alice_eng", [
+    makeEl("a", { href: "/alice_eng" }, "Alice"),
+    makeEl("svg", { "data-testid": "icon-verified", "aria-label": "Verified account" }, ""),
+    affiliateLink,
+  ]);
+  const employeeArticle = makeEl("article", { "data-testid": "tweet" }, "", [employeeName]);
+  const realInfo = hooks.extractAuthorInfo(employeeArticle);
+  assert.equal(realInfo.isLabInsider, true);
+  assert.equal(realInfo.hasAffiliateBadge, true);
+  assert.equal(realInfo.affiliatedOrgHandle, "@OpenAI");
+});
+
+test("outer Base UI post does not inherit author, statusId, ad flag, or Show More from quoted tweet card", () => {
+  const quoteCard = makeEl("div", { role: "link", tabindex: "0" }, "", [
+    makeEl("div", { "data-testid": "User-Name" }, "OpenAI @OpenAI", [
+      makeEl("a", { href: "/OpenAI" }, "OpenAI"),
+    ]),
+    makeEl("a", { href: "/OpenAI/status/999000111" }, "", [makeEl("time", {}, "1h")]),
+    makeEl("span", { "data-testid": "promotedIndicator" }, "Promoted"),
+    makeEl("span", {}, "Show more"),
+    makeEl("div", { dir: "auto" }, "Official release notes"),
+  ]);
+  const article = makeEl("article", {}, "", [
+    makeEl("a", { href: "/hype_wrapper" }, "Hype Account"),
+    makeEl("a", { href: "/hype_wrapper/status/222333444" }, "2m"),
+    makeEl("div", { dir: "auto" }, "Insane!! Thoughts?"),
+    quoteCard,
+  ]);
+
+  const author = hooks.extractAuthorInfo(article);
+  assert.equal(author.authorHandle, "@hype_wrapper");
+  assert.equal(author.isOfficialCandidate, false);
+
+  const statusId = hooks.extractStatusId(article);
+  assert.equal(statusId, "222333444");
+  assert.equal(
+    hooks.extractPostUrl(article, statusId, author.authorHandle),
+    "https://x.com/hype_wrapper/status/222333444"
+  );
+  assert.equal(hooks.detectAdTweet(article), false);
+  assert.equal(hooks.detectTruncatedLongPost(article), false);
+});
+
+test("detectAdTweet and detectTruncatedLongPost support multilingual X UI labels", () => {
+  for (const label of ["廣告", "プロモーション", "광고", "Anzeige", "Sponsorisé", "Promocionado"]) {
+    const adTweet = makeEl("article", { "data-testid": "tweet" }, "", [makeEl("span", {}, label)]);
+    assert.equal(hooks.detectAdTweet(adTweet), true, `Expected ad label to match: ${label}`);
+  }
+
+  for (const label of ["顯示更多", "さらに表示", "더 보기", "Mehr anzeigen", "Voir plus", "Mostrar más"]) {
+    const longTweet = makeEl("article", { "data-testid": "tweet" }, "", [makeEl("span", {}, label)]);
+    assert.equal(hooks.detectTruncatedLongPost(longTweet), true, `Expected Show more label: ${label}`);
+  }
+});
+
+test("isArticleRecycledForDifferentPost detects DOM reuse and buildCanonicalPostUrl sanitizes inputs", () => {
+  const article = makeEl("article", { "data-testid": "tweet" }, "", [
+    makeEl("a", { href: "/alice/status/555666777" }, "", [makeEl("time", {}, "5m")]),
+  ]);
+  assert.equal(hooks.isArticleRecycledForDifferentPost(article, "555666777"), false);
+  assert.equal(hooks.isArticleRecycledForDifferentPost(article, "111222333"), true);
+  assert.equal(hooks.isArticleRecycledForDifferentPost(article, "post_abc123"), true);
+
+  assert.equal(
+    hooks.buildCanonicalPostUrl("@@OpenAI", "12345"),
+    "https://x.com/OpenAI/status/12345"
+  );
+  assert.equal(
+    hooks.buildCanonicalPostUrl("../evil?x=1", "98765"),
+    "https://x.com/i/status/98765"
+  );
 });

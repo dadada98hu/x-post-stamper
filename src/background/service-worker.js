@@ -8,6 +8,9 @@ if (typeof importScripts === "function") {
 }
 
 const EXT = globalThis.browser || globalThis.chrome;
+const I18N =
+  globalThis.__XSTAMP_I18N ||
+  (typeof require === "function" ? require("../shared/i18n.js") : null);
 const RULES =
   globalThis.__XSTAMP_DECISION_RULES ||
   (typeof require === "function" ? require("../shared/decision-rules.js") : null);
@@ -19,6 +22,10 @@ const MAX_CACHE_ENTRIES = 1000;
 const CACHE_WARM_SNAPSHOT_LIMIT = 300;
 const MAX_AUTHOR_OVERRIDES = 2000;
 const SESSION_COOLDOWN_KEY = "providerCooldowns";
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const VALID_LANGUAGES = new Set(
+  I18N?.SUPPORTED_LANGUAGES || ["auto", "en", "zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es"]
+);
 
 const VALID_OVERRIDE_MODES = new Set([
   "auto",
@@ -36,6 +43,15 @@ const VALID_AI_PRESETS = new Set(["chatgpt", "claude", "perplexity", "gemini", "
 let memState = null;
 let memStateLoadingPromise = null;
 let persistQueue = Promise.resolve();
+let cacheEpoch = 0;
+
+function isSafeCacheKey(key) {
+  if (typeof key !== "string") return false;
+  const trimmed = key.trim();
+  if (!trimmed || trimmed.length > 128) return false;
+  if (FORBIDDEN_OBJECT_KEYS.has(trimmed)) return false;
+  return true;
+}
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -69,6 +85,7 @@ const SCORING_CACHE_KEYS = [
   "ollamaModel",
   "ollamaBaseUrl",
   "multimodalEnabled",
+  "stampAdsLocally",
 ];
 
 function getTodayKey() {
@@ -113,7 +130,7 @@ function computeOverrideCounts(authorOverrides) {
 function isTrustedExtensionSender(sender, extApi = EXT) {
   if (!sender || typeof sender !== "object") return false;
   const runtimeId = extApi?.runtime?.id;
-  if (runtimeId && sender.id && sender.id !== runtimeId) return false;
+  if (runtimeId && sender.id !== runtimeId) return false;
   const extOrigin =
     typeof extApi?.runtime?.getURL === "function" ? extApi.runtime.getURL("") : "";
   if (typeof sender.url === "string" && sender.url.length > 0) {
@@ -152,7 +169,8 @@ function sanitizeSettingsPatch(rawPatch) {
     if (k in rawPatch) patch[k] = Boolean(rawPatch[k]);
   }
   if ("language" in rawPatch) {
-    patch.language = String(rawPatch.language || "auto").slice(0, 16);
+    const lang = String(rawPatch.language || "auto").trim().slice(0, 16);
+    patch.language = VALID_LANGUAGES.has(lang) ? lang : "auto";
   }
   if ("sensitivity" in rawPatch) {
     const s = String(rawPatch.sensitivity || "balanced");
@@ -365,6 +383,24 @@ function enqueuePersist(updates) {
   return persistQueue;
 }
 
+async function safePersistState(state, extraUpdates = {}) {
+  try {
+    await enqueuePersist(extraUpdates);
+  } catch (err) {
+    // Recover gracefully from storage quota pressure by trimming cache once
+    if (extraUpdates.stampCache && Object.keys(state.stampCache).length > 100) {
+      const entries = Object.entries(state.stampCache);
+      entries.sort((a, b) => (b[1]?.evaluatedAt || 0) - (a[1]?.evaluatedAt || 0));
+      state.stampCache = Object.fromEntries(entries.slice(0, Math.floor(entries.length / 2)));
+      try {
+        await enqueuePersist({ ...extraUpdates, stampCache: state.stampCache });
+        return;
+      } catch (_) {}
+    }
+    console.warn("[x-post-stamper] storage persist skipped:", err?.message || String(err));
+  }
+}
+
 async function updateBadge(stats) {
   try {
     const count = stats.todayFlagged || 0;
@@ -439,31 +475,45 @@ async function handleEvaluateTweets(posts, forceRefresh = false) {
     };
   }
 
+  const startEpoch = cacheEpoch;
   const results = {};
   const uncachedPosts = [];
+  const postsById = new Map();
   let stateDirty = false;
   const safePosts = Array.isArray(posts) ? posts.slice(0, 60) : [];
 
   for (const post of safePosts) {
-    if (!post?.id) continue;
-    const instantVerdict = RULES.resolveLocalInstantVerdict(post, {
+    if (!post || !isSafeCacheKey(post.id)) continue;
+    const postId = post.id.trim();
+    const normalizedPost = postId === post.id ? post : { ...post, id: postId };
+    postsById.set(postId, normalizedPost);
+
+    const instantVerdict = RULES.resolveLocalInstantVerdict(normalizedPost, {
       authorOverrides,
       stampAdsLocally: settings.stampAdsLocally,
     });
     if (instantVerdict) {
-      results[post.id] = instantVerdict;
-      if (!state.stampCache[post.id]) {
-        state.stampCache[post.id] = instantVerdict;
+      results[postId] = instantVerdict;
+      const existing = Object.hasOwn(state.stampCache, postId) ? state.stampCache[postId] : null;
+      if (!existing) {
+        state.stampCache[postId] = instantVerdict;
         recordResultStats(stats, instantVerdict);
+        stateDirty = true;
+      } else if (
+        existing.category !== instantVerdict.category ||
+        existing.userOverride !== instantVerdict.userOverride ||
+        Boolean(existing.officialSource) !== Boolean(instantVerdict.officialSource)
+      ) {
+        state.stampCache[postId] = instantVerdict;
         stateDirty = true;
       }
       continue;
     }
 
-    if (!forceRefresh && state.stampCache[post.id]) {
-      results[post.id] = { ...state.stampCache[post.id], cached: true };
+    if (!forceRefresh && Object.hasOwn(state.stampCache, postId) && state.stampCache[postId]) {
+      results[postId] = { ...state.stampCache[postId], cached: true };
     } else {
-      uncachedPosts.push(post);
+      uncachedPosts.push(normalizedPost);
     }
   }
 
@@ -485,6 +535,19 @@ async function handleEvaluateTweets(posts, forceRefresh = false) {
     );
     await persistSessionCooldowns();
 
+    // If cache was cleared or scoring settings changed while requests were in flight,
+    // discard stale API verdicts so they cannot poison the freshly invalidated cache.
+    if (cacheEpoch !== startEpoch) {
+      return {
+        ok: true,
+        stale: true,
+        results: {},
+        settings: sanitizePublicSettings(state.settings),
+        stats: state.stats,
+        authorOverrides: state.authorOverrides,
+      };
+    }
+
     let fulfilledAny = false;
     for (const outcome of settled) {
       if (outcome.status === "fulfilled") {
@@ -492,11 +555,20 @@ async function handleEvaluateTweets(posts, forceRefresh = false) {
         stateDirty = true;
         const batchRes = outcome.value;
         for (const item of batchRes.evaluated) {
-          results[item.id] = item.verdict;
-          const wasNew = !state.stampCache[item.id];
-          state.stampCache[item.id] = item.verdict;
+          if (!isSafeCacheKey(item?.id)) continue;
+          const origPost = postsById.get(item.id);
+          const latestInstant = origPost
+            ? RULES.resolveLocalInstantVerdict(origPost, {
+                authorOverrides: state.authorOverrides,
+                stampAdsLocally: state.settings.stampAdsLocally,
+              })
+            : null;
+          const finalVerdict = latestInstant || item.verdict;
+          results[item.id] = finalVerdict;
+          const wasNew = !Object.hasOwn(state.stampCache, item.id);
+          state.stampCache[item.id] = finalVerdict;
           if (wasNew) {
-            recordResultStats(stats, item.verdict);
+            recordResultStats(stats, finalVerdict);
           }
         }
         stats.totalInputTokens += batchRes.totalInputTokens || 0;
@@ -511,7 +583,7 @@ async function handleEvaluateTweets(posts, forceRefresh = false) {
 
     if (stateDirty) {
       state.stampCache = pruneCache(state.stampCache);
-      await enqueuePersist({
+      await safePersistState(state, {
         stampCache: state.stampCache,
         stampCacheSchemaVersion: RULES.SCHEMA_VERSION,
         stats,
@@ -524,9 +596,9 @@ async function handleEvaluateTweets(posts, forceRefresh = false) {
     }
   } else {
     if (uncachedPosts.length > 0) skippedNoKey = true;
-    if (stateDirty) {
+    if (stateDirty && cacheEpoch === startEpoch) {
       state.stampCache = pruneCache(state.stampCache);
-      await enqueuePersist({
+      await safePersistState(state, {
         stampCache: state.stampCache,
         stampCacheSchemaVersion: RULES.SCHEMA_VERSION,
         stats,
@@ -545,9 +617,9 @@ async function handleEvaluateTweets(posts, forceRefresh = false) {
           settings.openaiApiKey,
         ])
       : undefined,
-    settings: sanitizePublicSettings(settings),
+    settings: sanitizePublicSettings(state.settings),
     stats,
-    authorOverrides,
+    authorOverrides: state.authorOverrides,
   };
 }
 
@@ -589,6 +661,7 @@ if (EXT?.runtime?.onInstalled?.addListener) {
       if (!data.stats) next.stats = createInitialStats();
       if (!data.authorOverrides) next.authorOverrides = {};
       if (data.stampCacheSchemaVersion !== RULES.SCHEMA_VERSION) {
+        cacheEpoch += 1;
         next.stampCache = {};
         next.stampCacheSchemaVersion = RULES.SCHEMA_VERSION;
       }
@@ -675,6 +748,7 @@ if (EXT?.runtime?.onMessage?.addListener) {
 
           const updates = { settings: state.settings };
           if (cacheInvalidated) {
+            cacheEpoch += 1;
             state.stampCache = {};
             updates.stampCache = {};
             updates.stampCacheSchemaVersion = RULES.SCHEMA_VERSION;
@@ -683,6 +757,7 @@ if (EXT?.runtime?.onMessage?.addListener) {
           await broadcastToXTabs({
             type: "SETTINGS_UPDATED",
             settings: sanitizePublicSettings(state.settings),
+            cacheInvalidated,
           });
           sendResponse({
             ok: true,
@@ -726,6 +801,7 @@ if (EXT?.runtime?.onMessage?.addListener) {
             return;
           }
           const state = await ensureStateLoaded();
+          cacheEpoch += 1;
           state.stampCache = {};
           const updates = {
             stampCache: {},
@@ -750,14 +826,15 @@ if (EXT?.runtime?.onMessage?.addListener) {
             sendResponse({ ok: false, error: "Invalid override mode" });
             return;
           }
-          const postId = message.postId ? String(message.postId) : "";
+          const rawPostId = message.postId ? String(message.postId).trim() : "";
+          const postId = isSafeCacheKey(rawPostId) ? rawPostId : "";
 
           if (normHandle) {
             if (mode === "auto") {
               delete authorOverrides[normHandle];
             } else {
               if (
-                !(normHandle in authorOverrides) &&
+                !Object.hasOwn(authorOverrides, normHandle) &&
                 Object.keys(authorOverrides).length >= MAX_AUTHOR_OVERRIDES
               ) {
                 sendResponse({ ok: false, error: "Author override limit reached" });
@@ -770,7 +847,7 @@ if (EXT?.runtime?.onMessage?.addListener) {
               };
             }
             for (const [k, v] of Object.entries(state.stampCache)) {
-              if (k === postId || (v && v.authorHandle === normHandle)) {
+              if (k === postId || (v && RULES.normalizeHandle(v.authorHandle) === normHandle)) {
                 delete state.stampCache[k];
               }
             }
@@ -829,7 +906,8 @@ if (EXT?.runtime?.onMessage?.addListener) {
           }
           if (touchedHandles.size > 0) {
             for (const [k, v] of Object.entries(state.stampCache)) {
-              if (v && v.authorHandle && touchedHandles.has(v.authorHandle)) {
+              const cachedHandle = v ? RULES.normalizeHandle(v.authorHandle) : "";
+              if (cachedHandle && touchedHandles.has(cachedHandle)) {
                 delete state.stampCache[k];
               }
             }
@@ -909,9 +987,18 @@ if (EXT?.runtime?.onMessage?.addListener) {
 
 globalThis.__XSTAMP_SW_TEST_HOOKS = {
   isTrustedExtensionSender,
+  isSafeCacheKey,
   sanitizeSettingsPatch,
   sanitizePublicSettings,
   migrateLegacySettings,
+  handleEvaluateTweets,
+  _setTestState: (state) => {
+    memState = state;
+  },
+  _bumpCacheEpoch: () => {
+    cacheEpoch += 1;
+    return cacheEpoch;
+  },
 };
 if (typeof module !== "undefined" && module.exports) {
   module.exports = globalThis.__XSTAMP_SW_TEST_HOOKS;
