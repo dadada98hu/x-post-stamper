@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.3.3 — Anti-Spoofing, Virtual-List & Provider Hardening (2026-12-27)
+
+### Highlights
+- **Anti-Spoofing & Quoted-Card Isolation (`content.js`)**: Closed blue-check display-name/handle spoofing and non-official organization affiliate badge elevation (`isLabInsider` now requires verified official organization handles); isolated Base UI embedded quote cards, repost banners, and focal detail posts to prevent cross-post metadata bleed.
+- **Virtual-List & Cache-Epoch Concurrency (`content.js`, `service-worker.js`)**: Fixed stale stamps on recycled virtual-list nodes (including promoted cards without `/status/` links), refreshed live DOM references in `pendingMap`, introduced `cacheEpoch` with automatic client requeue on stale inflight responses, and preserved Safari WebExtension sender authentication when optional `sender.id` is omitted.
+- **Provider Parsing & Security (`providers.js`, `decision-rules.js`, `i18n.js`)**: Distinguished real Google RPC HTTP 400 / HTTP 200 `promptFeedback.blockReason` safety blocks from fatal config/key/region errors (preventing 7× retry storms); hardened OpenAI/Ollama balanced JSON and `[POST_N]` ID matching against partial-response misattribution; prevented `null`/`""` fields from laundering scam verdicts via `safeClampedNumber`; fixed negative `Retry-After` date parsing and i18n `$&`/`$$`/prototype-key edge cases.
+- **UI, Build & Test Suite (`options.js`, `popup.js`, `scripts/build.mjs`, `tests/`)**: Fixed Safari Blob download revocation timing, added 2 MB import limits and in-place updates at the 2,000-override cap, added recursive manifest/HTML/SW asset integrity checks and macOS-metadata-free ZIP packaging (`zip -rqX`), and expanded automated tests to **46/46 passing** from clean checkouts.
+
 ## v4.3.2 — Quoted Base UI Card Fixture & Community Primary-Source Updates (2026-12-19)
 
 ### Highlights

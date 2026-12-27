@@ -50,9 +50,9 @@ function tr(key, params) {
 
 function getExtensionVersion() {
   try {
-    return EXT?.runtime?.getManifest?.()?.version || "4.3.2";
+    return EXT?.runtime?.getManifest?.()?.version || "4.3.3";
   } catch (_) {
-    return "4.3.2";
+    return "4.3.3";
   }
 }
 
